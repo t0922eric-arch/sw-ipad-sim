@@ -1,74 +1,175 @@
-// Smart Workshop iPad 模擬版 × 專員戰情室｜互動核心引擎
+/* Smart Workshop iPad Simulator (2026.7 SW 1:1 + 專員戰情室) */
 (function () {
   "use strict";
 
   const DATA = window.SW_DATA;
-  let state = DATA.getInitialState();
-  let simQuantities = { maint: 1, tire: 0, battery: 0, chem: 0 };
+  let state = null;
+
+  function initState() {
+    const base = DATA.createInitialState();
+    state = {
+      ...base,
+      activeNav: "kanban",
+      activeWoId: null,
+      activeWoTab: "intake",
+      activeWoSub: null, // null | "services" | "catalog" | "walkaround"
+      drawerVehicleId: null,
+      plateSearchOpen: false,
+      plateSearchText: "",
+      woSearchText: "",
+      readyFilter: "all", // "today" | "all"
+      historyPlate: "TST-1001",
+      historyBasicOpen: false,
+      perfTab: "ops",
+      bookingSubTab: "confirm", // "confirm" | "welcome"
+      knowledgeTab: "tire",
+      knowledgeOpenIdx: 0,
+      csTab: "t1",
+      csSearch: "",
+      csOpenIdx: 0,
+      warRoomTab: "radar",
+      selectedZone: "tire",
+      costEditMode: false,
+      showSignPad: false,
+      deliverySignDone: {},
+      simSelectedCodes: ["SET801", "TIRE-02"],
+      serviceCart: [],
+      catalogCart: [],
+      walkaroundChecks: { fr: true, mr: true, rl: true },
+      walkaroundGood: false,
+      aiMessages: [
+        { role: "bot", greeting: true, text: "您好，請盡量詳述問題以便我更好的理解哦" }
+      ],
+      quizAnswers: {},
+      quizResult: null,
+      customerCleanMode: false,
+      notifOpen: false
+    };
+  }
 
   // ===== Helpers =====
   const $ = (id) => document.getElementById(id);
-  const fmtMoney = (n) => "$" + Number(n || 0).toLocaleString("zh-TW");
-  const getActiveSa = () => state.sas.find((s) => s.id === state.activeSaId) || state.sas[0];
-  const getProfile = (key) => DATA.PERSONALITY_PROFILES[key] || DATA.PERSONALITY_PROFILES.advisor;
-  const getVehicle = (id) => state.vehicles.find((v) => v.id === id);
+  const esc = (s) =>
+    String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const fmtMoney = (n) => Number(n || 0).toLocaleString("zh-TW");
 
   function showToast(msg) {
-    const box = $("toast-container");
-    const el = document.createElement("div");
-    el.className = "toast";
+    const el = $("toast");
+    if (!el) return;
     el.textContent = msg;
-    box.appendChild(el);
-    setTimeout(() => {
-      el.style.opacity = "0";
-      el.style.transition = "opacity 0.25s";
-      setTimeout(() => el.remove(), 260);
-    }, 2600);
+    el.classList.remove("hidden");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add("hidden"), 2400);
   }
 
-  function formatClock() {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const days = ["日", "一", "二", "三", "四", "五", "六"];
-    const yyyy = now.getFullYear();
-    const mo = String(now.getMonth() + 1).padStart(2, "0");
-    const dd = String(now.getDate()).padStart(2, "0");
-    return { time: hh + ":" + mm, date: "(" + days[now.getDay()] + ") " + yyyy + "/" + mo + "/" + dd };
+  function getActiveSa() {
+    return state.sas.find((s) => s.id === state.activeSaId) || state.sas[0];
   }
-
+  function getProfile(key) {
+    return DATA.PERSONALITY_PROFILES[key] || DATA.PERSONALITY_PROFILES.advisor;
+  }
+  function getVehicleById(id) {
+    return state.vehicles.find((v) => v.id === id) || null;
+  }
+  function getVehicleByPlate(plate) {
+    const q = String(plate || "").trim().toUpperCase();
+    return state.vehicles.find((v) => v.plate.toUpperCase() === q) || null;
+  }
   function getVisibleVehicles() {
-    let list = state.vehicles.filter((v) => {
-      if (state.scope === "mine" && v.saId !== state.activeSaId && v.saId !== "sa-a") return false;
-      if (state.scope === "mine" && state.activeSaId !== "sa-a" && v.saId !== state.activeSaId && v.saId !== "sa-a") return false;
-      // In demo mode, keep primary 9 demo vehicles visible for whichever SA is active under "mine",
-      // and show the 2 extra dealership vehicles when "all" is toggled!
-      if (state.scope === "mine" && (v.id === "v-beh" || v.id === "v-9375")) return false;
-      return true;
-    });
-    if (state.searchPlate.trim()) {
-      const q = state.searchPlate.trim().toLowerCase();
-      list = list.filter((v) => v.plate.toLowerCase().includes(q) || v.woNo.toLowerCase().includes(q) || v.ownerName.includes(q));
-    }
-    return list;
+    if (state.scope === "all") return state.vehicles;
+    return state.vehicles.filter((v) => v.saId === state.activeSaId);
+  }
+  function getGreenAddonCount() {
+    return state.vehicles.filter((v) => v.midAddons.some((a) => a.status === "pending")).length;
+  }
+  function formatClock() {
+    const d = new Date();
+    const days = ["日", "一", "二", "三", "四", "五", "六"];
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const yy = d.getFullYear();
+    const mo = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return { time: `${hh}:${mm}`, date: `(${days[d.getDay()]}) ${yy}/${mo}/${dd}`, isoDate: `${yy}-${mo}-${dd}` };
+  }
+  function stageLabel(s) {
+    return { noshow: "失約", booked: "預約未入", waiting: "等候接待", service: "保修", ready: "待交" }[s] || s;
   }
 
-  function getGreenAddonCount() {
-    return state.vehicles.filter((v) => v.cardColor === "green" && v.midAddons.some((a) => a.status === "pending")).length;
+  // ===== Crisp Monochrome SVG Icons (1:1 SW Manual, Zero Emojis) =====
+  function ico(name, size) {
+    const s = size || 15;
+    const map = {
+      cal: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>`,
+      walk: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="13" cy="4.5" r="2"/><path d="M9 21l2-6 3 2v4M8 12l3-4h3l2 3"/></svg>`,
+      coffee: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor"><path d="M4 7h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V7zm12 1.5h2a2.5 2.5 0 0 1 0 5h-2v-5zM3 19h14v2H3v-2z"/></svg>`,
+      key: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="14" r="4"/><path d="M11 11l9-9M17 5l2 2M15 7l2 2"/></svg>`,
+      wrenchRed: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="#d92027"><path d="M21.7 18.9l-6.6-6.6a5.5 5.5 0 0 0-7.4-6.9l3.1 3.1-2.3 2.3-3.1-3.1a5.5 5.5 0 0 0 6.9 7.4l6.6 6.6a1.5 1.5 0 0 0 2.1 0l.7-.7a1.5 1.5 0 0 0 0-2.1z"/></svg>`,
+      home: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z"/></svg>`,
+      car: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 11l2-5h10l2 5M3 11h18v6H3v-6z"/><circle cx="7" cy="17" r="1.5"/><circle cx="17" cy="17" r="1.5"/></svg>`,
+      doc: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>`,
+      folder: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="#374151"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"/></svg>`,
+      dollar: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M16 6.5c0-1.9-1.8-3-4-3s-4 1.1-4 3 1.5 2.7 4 3.3 4 1.4 4 3.4-1.8 3.3-4 3.3-4-1.3-4-3.3"/></svg>`,
+      checkBox: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><polyline points="8 12 11 15 16 9"/></svg>`,
+      bag: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></svg>`,
+      save: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor"><path d="M5 3h11l3 3v15H5V3zm2 2v5h8V5H7zm5 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/></svg>`,
+      trash: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>`,
+      search: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16" y2="16"/></svg>`,
+      pen: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
+      engine: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="7" width="14" height="11" rx="2"/><path d="M8 7V4h8v3M2 11h3M19 11h3M9 12h6M12 9v6"/></svg>`,
+      seat: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 4v10h10v4H5V4h2zM14 14l4-4"/></svg>`,
+      trunk: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 15l2-6h11l5 6H3z"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>`,
+      chassis: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><line x1="12" y1="4" x2="12" y2="20"/><line x1="5" y1="7" x2="19" y2="7"/><line x1="5" y1="17" x2="19" y2="17"/><rect x="3" y="4" width="3" height="6"/><rect x="18" y="4" width="3" height="6"/><rect x="3" y="14" width="3" height="6"/><rect x="18" y="14" width="3" height="6"/></svg>`,
+      light: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 6a6 6 0 1 0 0 12V6z"/><line x1="16" y1="8" x2="21" y2="7"/><line x1="16" y1="12" x2="21" y2="12"/><line x1="16" y1="16" x2="21" y2="17"/></svg>`,
+      tire: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="8"/><line x1="12" y1="16" x2="12" y2="21"/><line x1="3" y1="12" x2="8" y2="12"/><line x1="16" y1="12" x2="21" y2="12"/></svg>`,
+      other: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5 5 2 2 5-5a4 4 0 0 0 5.4-5.4l-2 2-2-2 2-2z"/></svg>`
+    };
+    return map[name] || "";
+  }
+
+  // ===== URL Hash Deep-Linking (for trainers & automated verification) =====
+  function applyHashRoute() {
+    const raw = (window.location.hash || "").replace(/^#/, "");
+    if (!raw) return;
+    const params = new URLSearchParams(raw);
+    const view = params.get("view");
+    if (!view) return;
+
+    state.plateSearchOpen = false;
+    state.drawerVehicleId = null;
+
+    if (view === "search") {
+      state.activeNav = "kanban";
+      state.plateSearchOpen = true;
+    } else if (view === "workorder") {
+      const plate = params.get("plate") || "TST-1002";
+      const v = getVehicleByPlate(plate) || state.vehicles[0];
+      state.activeWoId = v.id;
+      state.activeWoTab = params.get("tab") || "intake";
+      state.activeWoSub = params.get("sub") || null;
+      state.activeNav = "workorder";
+    } else {
+      state.activeNav = view;
+      if (view === "history" && params.get("plate")) state.historyPlate = params.get("plate").toUpperCase();
+      if (view === "performance" && params.get("tab")) state.perfTab = params.get("tab");
+      if (view === "booking" && params.get("sub")) state.bookingSubTab = params.get("sub");
+      if (view === "knowledge" && params.get("tab")) state.knowledgeTab = params.get("tab");
+      if (view === "cs" && params.get("tab")) state.csTab = params.get("tab");
+      if (view === "warroom" && params.get("tab")) state.warRoomTab = params.get("tab");
+    }
   }
 
   // ===== Topbar & Sidebar Sync =====
   function syncChrome() {
-    // SA switcher
-    const sel = $("sa-switcher");
+    const sel = $("sa-select");
     sel.innerHTML = state.sas
-      .map((sa) => {
-        const p = getProfile(sa.personality);
-        return '<option value="' + sa.id + '"' + (sa.id === state.activeSaId ? " selected" : "") + ">" + sa.shortName + "｜" + p.name + "</option>";
-      })
+      .map((s) => `<option value="${s.id}" ${s.id === state.activeSaId ? "selected" : ""}>${esc(s.name)}</option>`)
       .join("");
 
-    // Scope toggle
     const isAll = state.scope === "all";
     $("scope-mine").classList.toggle("active", !isAll);
     $("scope-all").classList.toggle("active", isAll);
@@ -76,22 +177,97 @@
     track.classList.toggle("is-all", isAll);
     track.setAttribute("aria-checked", String(isAll));
 
-    // Bell badge
     const greenCnt = getGreenAddonCount();
     const badge = $("bell-badge");
     badge.textContent = String(greenCnt);
     badge.classList.toggle("hidden", greenCnt === 0);
 
-    // Sidebar active state
     document.querySelectorAll(".side-item").forEach((btn) => {
       const nav = btn.getAttribute("data-nav");
       btn.classList.toggle("active", nav === state.activeNav);
     });
 
-    // Customer clean mode
     const appEl = $("app");
     appEl.classList.toggle("customer-clean-mode", state.customerCleanMode);
     $("customer-mode-bar").classList.toggle("hidden", !state.customerCleanMode);
+
+    renderPlateSearchDrawer();
+  }
+
+  // ===== Quick Plate Search Left Panel (1:1 p-10.png) =====
+  function renderPlateSearchDrawer() {
+    const el = $("plate-search-drawer");
+    if (!el) return;
+    if (!state.plateSearchOpen) {
+      el.classList.add("hidden");
+      el.setAttribute("aria-hidden", "true");
+      return;
+    }
+    el.classList.remove("hidden");
+    el.setAttribute("aria-hidden", "false");
+
+    const qWo = state.woSearchText.trim().toUpperCase();
+    const openWos = state.vehicles.filter(
+      (v) => !qWo || v.plate.toUpperCase().includes(qWo) || v.woNo.toUpperCase().includes(qWo)
+    );
+
+    el.innerHTML = `
+      <div class="psd-input-wrap">
+        ${ico("search", 15)}
+        <input id="psd-plate-input" type="text" placeholder="輸入車號" value="${esc(state.plateSearchText)}" />
+      </div>
+      <div class="psd-actions-3">
+        <button class="psd-act-btn" id="psd-go-hist">${ico("doc", 20)}<span>車輛歷史</span></button>
+        <button class="psd-act-btn" id="psd-go-fast">${ico("car", 20)}<span>快速開單</span></button>
+        <button class="psd-act-btn" id="psd-go-book">${ico("cal", 20)}<span>預約工單</span></button>
+      </div>
+      <div class="psd-input-wrap" style="border-bottom: 2px solid #111;">
+        ${ico("search", 15)}
+        <input id="psd-wo-input" type="text" placeholder="輸入車號查詢工單" value="${esc(state.woSearchText)}" />
+      </div>
+      <div style="font-size:11.5px;color:#6b7280;display:flex;justify-content:space-between;">
+        <span>未結工單查詢（大小寫不限）</span>
+        <button id="psd-close-btn" style="border:none;background:none;color:#111;font-weight:700;">關閉 ✕</button>
+      </div>
+      <div class="psd-wo-list">
+        ${openWos.map((v) => `
+          <div class="psd-wo-row" data-psd-open="${v.id}">
+            <div>
+              <div style="font-weight:700;font-size:14px;">${esc(v.plate)}</div>
+              <div style="font-size:11px;color:#6b7280;">工單：${esc(v.woNo)}｜${esc(v.ownerName)}</div>
+            </div>
+            <span style="font-size:11px;background:#111;color:#fff;padding:2px 7px;border-radius:2px;">${stageLabel(v.stage)}</span>
+          </div>
+        `).join("")}
+      </div>
+    `;
+
+    $("psd-plate-input").oninput = (e) => { state.plateSearchText = e.target.value; };
+    $("psd-wo-input").oninput = (e) => { state.woSearchText = e.target.value; renderPlateSearchDrawer(); };
+    $("psd-close-btn").onclick = () => { state.plateSearchOpen = false; syncChrome(); };
+    $("psd-go-hist").onclick = () => {
+      const p = state.plateSearchText.trim().toUpperCase() || "TST-1001";
+      state.historyPlate = p;
+      state.plateSearchOpen = false;
+      state.activeNav = "history";
+      render();
+    };
+    $("psd-go-fast").onclick = () => {
+      const v = getVehicleByPlate(state.plateSearchText) || state.vehicles[0];
+      state.plateSearchOpen = false;
+      openWorkOrder(v.id, "intake");
+    };
+    $("psd-go-book").onclick = () => {
+      state.plateSearchOpen = false;
+      state.activeNav = "booking";
+      render();
+    };
+    el.querySelectorAll("[data-psd-open]").forEach((row) => {
+      row.onclick = () => {
+        state.plateSearchOpen = false;
+        openWorkOrder(row.getAttribute("data-psd-open"), "order");
+      };
+    });
   }
 
   // ===== Render Router =====
@@ -99,300 +275,230 @@
     syncChrome();
     const main = $("sw-main");
     switch (state.activeNav) {
-      case "kanban":
-        renderKanban(main);
-        break;
-      case "history":
-        renderHistory(main);
-        break;
-      case "performance":
-        renderPerformance(main);
-        break;
-      case "simulator":
-        renderSimulator(main);
-        break;
-      case "booking":
-        renderBooking(main);
-        break;
-      case "knowledge":
-        renderKnowledge(main);
-        break;
-      case "cs":
-        renderCsLibrary(main);
-        break;
-      case "aidict":
-        renderAiDict(main);
-        break;
-      case "warroom":
-        renderWarRoom(main);
-        break;
-      case "workorder":
-        renderWorkOrder(main);
-        break;
-      default:
-        renderKanban(main);
+      case "kanban": renderKanban(main); break;
+      case "history": renderHistory(main); break;
+      case "performance": renderPerformance(main); break;
+      case "simulator": renderSimulator(main); break;
+      case "booking": renderBooking(main); break;
+      case "knowledge": renderKnowledge(main); break;
+      case "cs": renderCsLibrary(main); break;
+      case "aidict": renderAiDict(main); break;
+      case "warroom": renderWarRoom(main); break;
+      case "workorder": renderWorkOrder(main); break;
+      default: renderKanban(main);
     }
     renderDrawer();
   }
 
-  // ===== 1. SA 管理看板 (Authentic 5 Columns × 6 Card Colors) =====
+  // ===== 1. SA 管理看板 (1:1 p-09.png) =====
   function renderKanban(container) {
     const clk = formatClock();
-    const vehicles = getVisibleVehicles();
+    const visible = getVisibleVehicles();
+    const anprList = state.vehicles.filter((v) => v.anprIn);
+
     const cols = [
-      { key: "noshow", label: "失約" },
-      { key: "booked", label: "預約未入" },
-      { key: "waiting", label: "等候接待" },
-      { key: "service", label: "保修" },
-      { key: "ready", label: "待交" }
+      { key: "noshow", title: "失約" },
+      { key: "booked", title: "預約未入" },
+      { key: "waiting", title: "等候接待" },
+      { key: "service", title: "保修" },
+      { key: "ready", title: "待交" }
     ];
 
-    const anprPlates = [
-      { id: "v-bkn", plate: "BKN-2185", booked: true },
-      { id: "v-akf", plate: "AKF-1316", booked: true },
-      { id: "v-klm", plate: "KLM-8821", booked: false },
-      { id: "v-0308", plate: "0308-GX", booked: true }
-    ];
+    const colHtml = cols.map((col) => {
+      let list = visible.filter((v) => v.stage === col.key);
+      if (col.key === "service") {
+        // Green cards pinned to top (p-39 rule)
+        list = [...list].sort((a, b) => (a.cardColor === "green" ? -1 : b.cardColor === "green" ? 1 : 0));
+      }
+      if (col.key === "ready" && state.readyFilter === "today") {
+        list = list.slice(0, 1);
+      }
 
-    container.innerHTML =
-      '<div class="sw-subheader">' +
-        '<div class="clock-box">' +
-          '<span class="clock-time" id="live-clock-time">' + clk.time + "</span>" +
-          '<span class="clock-date">' + clk.date + "</span>" +
-        "</div>" +
-        '<div class="anpr-strip">' +
-          '<span class="anpr-label">» 車辨進場（點車牌直入）：</span>' +
-          anprPlates.map((a) =>
-            '<button class="anpr-chip ' + (a.booked ? "booked" : "walkin") + '" data-anpr-id="' + a.id + '">' +
-              (a.booked ? "📅 " : "🚶 ") + a.plate +
-            "</button>"
-          ).join("") +
-        "</div>" +
-      "</div>" +
-      '<div class="kanban-toolbar">' +
-        '<div class="legend-row">' +
-          '<span class="legend-item"><i class="swatch w"></i>預約／待交</span>' +
-          '<span class="legend-item"><i class="swatch y"></i>維修中</span>' +
-          '<span class="legend-item"><i class="swatch g"></i>技師送出追加</span>' +
-          '<span class="legend-item"><i class="swatch go"></i>技師完成中報</span>' +
-          '<span class="legend-item"><i class="swatch r"></i>超過預交時間</span>' +
-          '<span class="legend-item"><i class="swatch p"></i>EM 對象</span>' +
-        "</div>" +
-        '<div class="plate-search-box">' +
-          '<input id="kanban-search" class="plate-search-input" type="text" placeholder="搜尋車牌／工單／車主" value="' + state.searchPlate + '" />' +
-          (state.searchPlate ? '<button class="sw-btn-outline" id="btn-clear-search" style="min-height:36px;padding:0 10px;">清除</button>' : "") +
-        "</div>" +
-      "</div>" +
-      '<div class="kanban-board">' +
-        cols.map((col) => {
-          let colCars = vehicles.filter((v) => v.stage === col.key);
-          // Authentic SW rule: Green cards (技師追加需求) pinned to top of 保修!
-          if (col.key === "service") {
-            colCars.sort((a, b) => (a.cardColor === "green" ? -1 : b.cardColor === "green" ? 1 : 0));
-          }
-          return (
-            '<section class="kanban-col">' +
-              '<div class="kanban-col-head">' +
-                '<div class="col-title">' +
-                  col.label +
-                  (col.key === "ready"
-                    ? ' <button class="ready-toggle-btn" id="btn-ready-filter">' + (state.readyFilter === "today" ? "當日" : "全部") + "</button>"
-                    : "") +
-                "</div>" +
-                '<span class="col-count">' + colCars.length + "</span>" +
-              "</div>" +
-              '<div class="kanban-col-body">' +
-                (colCars.length === 0
-                  ? '<div style="text-align:center;color:#9CA3AF;font-size:12px;padding:24px 8px;">目前無車輛</div>'
-                  : colCars.map((v) => renderKanbanCard(v)).join("")) +
-              "</div>" +
-            "</section>"
-          );
-        }).join("") +
-      "</div>";
+      const readyToggle = col.key === "ready"
+        ? `<div style="display:inline-flex;align-items:center;gap:5px;margin-left:4px;">
+            <button id="btn-ready-toggle" class="switch-track ${state.readyFilter === "all" ? "is-all" : ""}" style="width:30px;height:15px;" title="切換當日／全部待交">
+              <span class="switch-thumb" style="width:11px;height:11px;${state.readyFilter === "all" ? "transform:translateX(15px)" : ""}"></span>
+            </button>
+            <span style="font-size:11.5px;color:#6b7280;font-weight:500;">${state.readyFilter === "all" ? "全部" : "當日"}</span>
+          </div>`
+        : "";
 
-    // Bind events
-    container.querySelectorAll("[data-anpr-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.drawerVehicleId = btn.getAttribute("data-anpr-id");
+      return `
+        <section class="kb-col">
+          <div class="kb-col-head">
+            <div class="kb-col-title-wrap">
+              <span>${col.title}</span>
+              ${readyToggle}
+            </div>
+            <span class="kb-col-badge">${list.length}</span>
+          </div>
+          <div class="kb-col-body">
+            ${list.map(renderKanbanCard).join("")}
+          </div>
+        </section>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <div class="kb-wrap">
+        <div class="kb-subbar">
+          <div class="kb-clock-box">
+            <span class="kb-clock">${clk.time}</span>
+            <span class="kb-date">${clk.date}</span>
+          </div>
+          <div class="kb-anpr-bar" title="連結車辨系統：藍底=預約車、白底=自來車，點入即開工單">
+            <span class="kb-anpr-arrows">»</span>
+            ${anprList.map((v) => `
+              <button class="anpr-chip ${v.isBooked ? "is-booked" : ""}" data-anpr-id="${v.id}">${esc(v.plate)}</button>
+            `).join("")}
+          </div>
+        </div>
+        <div class="kb-grid">${colHtml}</div>
+      </div>
+    `;
+
+    container.querySelectorAll(".kb-card").forEach((card) => {
+      card.onclick = () => {
+        state.drawerVehicleId = card.getAttribute("data-vid");
         renderDrawer();
-      });
+      };
     });
-
-    container.querySelectorAll("[data-card-id]").forEach((card) => {
-      card.addEventListener("click", () => {
-        state.drawerVehicleId = card.getAttribute("data-card-id");
-        renderDrawer();
-      });
+    container.querySelectorAll(".anpr-chip").forEach((chip) => {
+      chip.onclick = () => {
+        openWorkOrder(chip.getAttribute("data-anpr-id"), "intake");
+      };
     });
-
-    const searchInput = $("kanban-search");
-    if (searchInput) {
-      searchInput.addEventListener("input", (e) => {
-        state.searchPlate = e.target.value;
+    const rt = $("btn-ready-toggle");
+    if (rt) {
+      rt.onclick = () => {
+        state.readyFilter = state.readyFilter === "all" ? "today" : "all";
         renderKanban(container);
-        const inp = $("kanban-search");
-        if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-      });
-    }
-    const clearBtn = $("btn-clear-search");
-    if (clearBtn) {
-      clearBtn.addEventListener("click", () => {
-        state.searchPlate = "";
-        renderKanban(container);
-      });
-    }
-    const readyBtn = $("btn-ready-filter");
-    if (readyBtn) {
-      readyBtn.addEventListener("click", () => {
-        state.readyFilter = state.readyFilter === "today" ? "all" : "today";
-        showToast("待交顯示已切換為：" + (state.readyFilter === "today" ? "當日" : "全部"));
-        renderKanban(container);
-      });
+      };
     }
   }
 
   function renderKanbanCard(v) {
-    const colorClass = v.cardColor === "white" ? "" : " color-" + v.cardColor;
-    let warBadge = "";
-    if (v.stage === "booked" || v.stage === "waiting") {
-      warBadge = '<div class="war-pill-mini previsit">★ 點開 30 秒戰前卡</div>';
-    } else if (v.cardColor === "green") {
-      warBadge = '<div class="war-pill-mini addon">⚡ 技師追加待說明 → 中報</div>';
-    } else if (v.cardColor === "green-outline") {
-      warBadge = '<div class="war-pill-mini done">✓ 技師完成中報</div>';
-    }
-    return (
-      '<button class="k-card' + colorClass + '" data-card-id="' + v.id + '">' +
-        '<div class="k-top">' +
-          "<span>" + v.timeLabel + "</span>" +
-          "<span>" + v.woNo + "</span>" +
-        "</div>" +
-        '<div class="k-plate">' + v.plate + "</div>" +
-        '<div class="k-meta">' +
-          '<span class="k-icons">' +
-            (v.isBooked ? "📅" : "🚶") + " " +
-            (v.isInShop ? "☕" : "🔑") +
-            (v.hasFIR ? ' <span style="color:#DC2626">🔧</span>' : "") +
-            (v.isEM ? ' <span class="em-badge">EM</span>' : "") +
-          "</span>" +
-          "<span>" + (v.saLabel || v.ownerName) + "</span>" +
-        "</div>" +
-        warBadge +
-      "</button>"
-    );
+    const colorCls = v.cardColor && v.cardColor !== "white" ? `c-${v.cardColor}` : "";
+    const bookedIco = v.isBooked ? ico("cal", 14) : ico("walk", 14);
+    const stayIco = v.isInShop ? ico("coffee", 14) : ico("key", 14);
+    const firIco = v.hasFIR ? `<div title="FIR / RR">${ico("wrenchRed", 14)}</div>` : "";
+    const showSa = v.saLabel ? `<span class="kb-sa-tag">${esc(v.saLabel)}</span>` : "";
+    const showEm = v.isEM ? `<span class="kb-em-badge">EM</span>` : "";
+    const previsitMini =
+      !state.customerCleanMode && (v.stage === "booked" || v.stage === "waiting")
+        ? `<span class="kb-previsit-mini">★ 戰前卡</span>`
+        : "";
+
+    return `
+      <article class="kb-card ${colorCls}" data-vid="${v.id}">
+        <div class="kb-card-meta">
+          <span>${esc(v.timeLabel)}</span>
+          <span>${esc(v.woNo)}</span>
+        </div>
+        <div class="kb-card-mid">
+          <div class="kb-card-plate">${esc(v.plate)}</div>
+          <div class="kb-card-icons-right">
+            <div class="kb-icon-row">${bookedIco}${stayIco}</div>
+            ${firIco}
+          </div>
+        </div>
+        ${(showEm || showSa || previsitMini) ? `
+          <div class="kb-card-foot">
+            <div>${showEm}${showSa}</div>
+            <div>${previsitMini}</div>
+          </div>
+        ` : ""}
+      </article>
+    `;
   }
 
-  // ===== Slide-over Vehicle Detail Panel + 30s Pre-Visit Card =====
+  // ===== Slide-over Vehicle Detail Panel (1:1 p-39 left panel) + 30s Pre-Visit Card =====
   function renderDrawer() {
-    const backdrop = $("drawer-backdrop");
     const drawer = $("vehicle-drawer");
+    const backdrop = $("drawer-backdrop");
     if (!state.drawerVehicleId) {
-      backdrop.classList.add("hidden");
       drawer.classList.add("hidden");
+      backdrop.classList.add("hidden");
+      drawer.setAttribute("aria-hidden", "true");
       return;
     }
-    const v = getVehicle(state.drawerVehicleId);
-    if (!v) return;
+    const v = getVehicleById(state.drawerVehicleId);
+    if (!v) { closeDrawer(); return; }
 
     const sa = getActiveSa();
     const profile = getProfile(sa.personality);
-    const weakCats = Object.entries(sa.scores).filter(([, val]) => val < 70);
-    const openingLine = profile.previsitLines[v.primaryFocus] || profile.previsitLines.default;
-    const hasPendingAddon = v.cardColor === "green" && v.midAddons.some((a) => a.status === "pending");
+    const focusKey = v.primaryFocus || "default";
+    const openingLine = profile.previsitLines[focusKey] || profile.previsitLines.default;
+    const hasPendingAddon = v.midAddons.some((a) => a.status === "pending");
 
-    backdrop.classList.remove("hidden");
     drawer.classList.remove("hidden");
+    backdrop.classList.remove("hidden");
+    drawer.setAttribute("aria-hidden", "false");
 
-    drawer.innerHTML =
-      // Left: Authentic SW Vehicle Detail Panel (matching p-39.png)
-      '<div class="drawer-sw-left">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-          '<span style="background:#1F2937;color:#fff;font-size:11px;font-weight:800;padding:3px 8px;border-radius:4px;">' + stageLabel(v.stage) + "</span>" +
-          '<button class="sw-btn-outline" id="btn-close-drawer" style="min-height:34px;padding:0 10px;">✕ 關閉</button>' +
-        "</div>" +
-        '<div class="drawer-plate">' + v.plate + "</div>" +
-        '<div style="font-size:13px;font-weight:700;color:#374151;">' + v.model + "（" + v.year + "）</div>" +
-        '<div class="drawer-kv">' +
-          '<div class="drawer-kv-row"><span>工單號碼</span><strong>' + v.woNo + "</strong></div>" +
-          '<div class="drawer-kv-row"><span>車主姓名</span><strong>' + v.ownerName + "</strong></div>" +
-          '<div class="drawer-kv-row"><span>作業類別</span><strong>' + v.serviceType + "</strong></div>" +
-          '<div class="drawer-kv-row"><span>目前里程</span><strong>' + v.mileage.toLocaleString() + " KM</strong></div>" +
-          '<div class="drawer-kv-row"><span>負責技師</span><strong>' + v.techName + "</strong></div>" +
-          '<div class="drawer-kv-row"><span>預交時間</span><strong>' + v.etaTime + "</strong></div>" +
-        "</div>" +
-        '<div class="sw-action-grid">' +
-          '<button class="sw-action-tile" data-jump-tab="intake">🚗<span>入廠接待</span></button>' +
-          '<button class="sw-action-tile" data-jump-tab="order">📋<span>工單開立</span></button>' +
-          '<button class="sw-action-tile" data-jump-tab="cost">💲<span>費用說明</span></button>' +
-          '<button class="sw-action-tile" data-jump-tab="confirm">✍️<span>工單確認</span></button>' +
-          '<button class="sw-action-tile' + (hasPendingAddon ? " highlight-green" : "") + '" data-jump-tab="midreport">⚡<span>中間報告</span></button>' +
-          '<button class="sw-action-tile" data-jump-tab="delivery">🔑<span>交車說明</span></button>' +
-        "</div>" +
-        '<button class="sw-btn-outline" id="btn-drawer-history" style="width:100%;">查看完整車輛歷史（16 項週期零件）</button>' +
-      "</div>" +
+    drawer.innerHTML = `
+      <div class="vd-header">
+        <div class="vd-top-row">
+          <div>
+            <div class="vd-plate">${esc(v.plate)}</div>
+            <div style="display:flex;gap:6px;margin-top:6px;color:#374151;">
+              ${v.isBooked ? ico("cal", 15) : ico("walk", 15)}
+              ${v.isInShop ? ico("coffee", 15) : ico("key", 15)}
+              ${v.hasFIR ? ico("wrenchRed", 15) : ""}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <span class="vd-status-pill">${stageLabel(v.stage)}</span>
+            <div class="vd-times">預入 ${esc(v.timeLabel.split(" ")[0])}<br/>預交 ${esc(v.etaTime)}</div>
+          </div>
+        </div>
+      </div>
 
-      // Right: Integrated 30s Pre-Visit Card (專員戰情室)
-      '<div class="drawer-war-right">' +
-        '<div class="previsit-banner">' +
-          "<div>" +
-            "<h3>★ 30 秒戰前卡（自動抓取 4 個既有欄位・免手打）</h3>" +
-            "<p>已同步你的風格：" + sa.shortName + "｜" + profile.name + "（" + profile.quadrant + "）</p>" +
-          "</div>" +
-          (hasPendingAddon
-            ? '<button class="sw-btn-emerald" id="btn-direct-midreport">直跳 ⑤ 中間報告</button>'
-            : '<button class="sw-btn-emerald" id="btn-enter-wo">進入工單作業（6 頁籤）</button>') +
-        "</div>" +
+      <div class="vd-info-list">
+        <div><strong>工單號碼：</strong>${esc(v.woNo)}</div>
+        <div><strong>車主：</strong>${esc(v.ownerName)}　${esc(v.phone)}</div>
+        <div><strong>車型：</strong>${esc(v.year)} ${esc(v.model)}（${fmtMoney(v.mileage)} KM）</div>
+        <div><strong>作業：</strong>${esc(v.serviceType)}</div>
+        <div><strong>專員：</strong>${esc(v.saLabel || sa.name)}　<strong>技師：</strong>${esc(v.techName)}</div>
+      </div>
 
-        '<div class="four-fields-grid">' +
-          '<div class="field-card"><div class="field-card-label">① 車歷摘要</div><div class="field-card-val">' + v.model + "・" + v.mileage.toLocaleString() + " KM（" + v.serviceType + "）</div></div>" +
-          '<div class="field-card"><div class="field-card-label">② 上次工單顧客需求</div><div class="field-card-val">' + v.lastWoRequest + "</div></div>" +
-          '<div class="field-card"><div class="field-card-label">③ 既有待修建議</div><div class="field-card-val" style="color:#B91C1C;">' + v.deferredAdvice + "</div></div>" +
-          '<div class="field-card"><div class="field-card-label">④ 顧客註記</div><div class="field-card-val">' + v.customerNote + "</div></div>" +
-        "</div>" +
+      ${!state.customerCleanMode ? `
+        <div style="padding:10px 14px;border-bottom:1px solid #e5e7eb;">
+          <div class="previsit-card" style="margin:0;">
+            <div class="pv-head">
+              <span class="pv-badge">★ 30 秒戰前卡</span>
+              <span class="pv-style">${esc(profile.name)}（${esc(profile.quadrant)}）</span>
+            </div>
+            <div class="pv-grid">
+              <div><span class="pv-k">前次工單需求：</span>${esc(v.lastWoRequest)}</div>
+              <div><span class="pv-k">未結待修建議：</span>${esc(v.deferredAdvice)}</div>
+              <div><span class="pv-k">廠內接待備註：</span>${esc(v.customerNote)}</div>
+            </div>
+            <div class="pv-script">
+              <div class="pv-script-lbl">建議開場白</div>
+              <div class="pv-script-txt">「${esc(openingLine)}」</div>
+            </div>
+          </div>
+        </div>
+      ` : ""}
 
-        (weakCats.length > 0
-          ? '<div class="weakness-alert"><strong>⚠ 你的低於 70% 弱項提醒：</strong>' +
-              weakCats.map(([c, val]) => c + "（" + val + "%）").join("、") +
-              " — 這台車剛好有對應機會，建議先用下方開口句破冰！</div>"
-          : '<div class="weakness-alert" style="background:#DCFCE7;border-color:#86EFAC;color:#166534;"><strong>✓ 六類皆達 70% 以上：</strong>維持穩定開口節奏！</div>') +
+      <div class="vd-action-grid-2">
+        <button class="vd-tile-btn" id="vd-act-resched">${ico("cal", 20)}<span>預約改期</span></button>
+        <button class="vd-tile-btn" id="vd-act-focus">${ico("doc", 20)}<span>重點推販案件</span></button>
+      </div>
+      <div class="vd-action-grid-3">
+        <button class="vd-tile-btn" data-wo-tab="intake">${ico("car", 20)}<span>入廠接待</span></button>
+        <button class="vd-tile-btn" data-wo-tab="order">${ico("doc", 20)}<span>工單開立</span></button>
+        <button class="vd-tile-btn" data-wo-tab="cost">${ico("dollar", 20)}<span>費用確認</span></button>
+        <button class="vd-tile-btn" data-wo-tab="confirm">${ico("checkBox", 20)}<span>工單確認</span></button>
+        <button class="vd-tile-btn ${hasPendingAddon ? "is-highlight" : ""}" data-wo-tab="midreport">${ico("doc", 20)}<span>中間報告${hasPendingAddon ? " ●" : ""}</span></button>
+        <button class="vd-tile-btn" data-wo-tab="delivery">${ico("bag", 20)}<span>交車說明</span></button>
+      </div>
+    `;
 
-        '<div class="opening-script-box">' +
-          '<div class="opening-script-head">' +
-            "<span>💬 專屬風格開口句（" + profile.name + "）</span>" +
-            '<span style="font-size:11.5px;">' + profile.openingStyle + "</span>" +
-          "</div>" +
-          '<div class="opening-script-text">「' + openingLine + "」</div>" +
-        "</div>" +
-
-        (hasPendingAddon
-          ? '<div class="card-box" style="border:2px solid #16A34A;background:#F0FDF4;">' +
-              '<h4 style="color:#166534;margin-bottom:6px;">⚡ 技師已送出追加需求（綠色卡片）</h4>' +
-              v.midAddons.filter((a) => a.status === "pending").map((a) =>
-                '<div style="font-size:13px;margin-bottom:4px;">• <strong>' + a.name + "</strong>（" + fmtMoney(a.price * a.qty) + "）— " + a.techNote + "</div>"
-              ).join("") +
-              '<div style="margin-top:10px;"><button class="sw-btn-emerald" id="btn-direct-midreport-2">立即進入 ⑤ 中間報告向車主說明 →</button></div>' +
-            "</div>"
-          : "") +
-      "</div>";
-
-    $("btn-close-drawer").addEventListener("click", closeDrawer);
-    drawer.querySelectorAll("[data-jump-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        openWorkOrder(v.id, btn.getAttribute("data-jump-tab"));
-      });
-    });
-    const enterWo = $("btn-enter-wo");
-    if (enterWo) enterWo.addEventListener("click", () => openWorkOrder(v.id, "intake"));
-    const directMid = $("btn-direct-midreport");
-    if (directMid) directMid.addEventListener("click", () => openWorkOrder(v.id, "midreport"));
-    const directMid2 = $("btn-direct-midreport-2");
-    if (directMid2) directMid2.addEventListener("click", () => openWorkOrder(v.id, "midreport"));
-    $("btn-drawer-history").addEventListener("click", () => {
-      state.historyPlate = v.plate;
-      state.drawerVehicleId = null;
-      state.activeNav = "history";
-      render();
+    $("vd-act-resched").onclick = () => { closeDrawer(); state.activeNav = "booking"; render(); };
+    $("vd-act-focus").onclick = () => { closeDrawer(); state.historyPlate = v.plate; state.activeNav = "history"; render(); };
+    drawer.querySelectorAll("[data-wo-tab]").forEach((btn) => {
+      btn.onclick = () => openWorkOrder(v.id, btn.getAttribute("data-wo-tab"));
     });
   }
 
@@ -402,356 +508,668 @@
   }
 
   function openWorkOrder(vehicleId, tab) {
-    state.activeVehicleId = vehicleId;
-    state.activeWoTab = tab || "intake";
     state.drawerVehicleId = null;
+    state.activeWoId = vehicleId;
+    state.activeWoTab = tab || "intake";
+    state.activeWoSub = null;
     state.activeNav = "workorder";
     render();
   }
 
-  function stageLabel(s) {
-    return { noshow: "失約", booked: "預約未入", waiting: "等候接待", service: "保修", ready: "待交" }[s] || s;
-  }
-
-  // ===== 2. 車輛歷史 (1:1 16 Periodic Part Tiles + Past Work Orders) =====
+  // ===== 2. 車輛歷史 (1:1 p-20.png) =====
   function renderHistory(container) {
-    const v = state.vehicles.find((x) => x.plate === state.historyPlate) || state.vehicles[0];
-    const parts = DATA.PERIODIC_PARTS_MAP[v.plate] || DATA.DEFAULT_PERIODIC_PARTS;
+    const v = getVehicleByPlate(state.historyPlate) || state.vehicles[0];
+    const plate = v ? v.plate : state.historyPlate;
+    const parts = DATA.PERIODIC_PARTS_MAP[plate] || DATA.DEFAULT_PERIODIC_PARTS;
 
-    container.innerHTML =
-      '<div class="page-header-bar">' +
-        '<h2 class="page-title">← ' + v.plate + " 車輛歷史</h2>" +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
-          '<select id="hist-plate-select" class="sa-select">' +
-            state.vehicles.map((car) => '<option value="' + car.plate + '"' + (car.plate === v.plate ? " selected" : "") + ">" + car.plate + "｜" + car.ownerName + "（" + car.model + "）</option>").join("") +
-          "</select>" +
-          '<button class="sw-btn-dark" id="btn-hist-open-wo">開啟此車工單</button>' +
-        "</div>" +
-      "</div>" +
-      '<div class="page-scroll">' +
-        '<div class="card-box" style="margin-bottom:14px;">' +
-          "<h4>基本資料與既有註記</h4>" +
-          '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-size:13px;">' +
-            "<div><span style='color:#6B7280'>車型年份：</span><strong>" + v.model + " (" + v.year + ")</strong></div>" +
-            "<div><span style='color:#6B7280'>目前里程：</span><strong>" + v.mileage.toLocaleString() + " KM</strong></div>" +
-            "<div><span style='color:#6B7280'>車主聯絡：</span><strong>" + v.ownerName + " / " + v.phone + "</strong></div>" +
-            "<div><span style='color:#6B7280'>顧客註記：</span><strong style='color:#1D4ED8;'>" + v.customerNote + "</strong></div>" +
-          "</div>" +
-          '<div style="margin-top:10px;padding:10px;background:#FEF2F2;border-radius:6px;font-size:13px;color:#991B1B;">' +
-            "<strong>上次工單顧客需求：</strong>" + v.lastWoRequest + "　｜　<strong>待修建議：</strong>" + v.deferredAdvice +
-          "</div>" +
-        "</div>" +
+    const historyEvents = [
+      { date: "2026.12.29", type: v.serviceType.includes("定保") ? "定期保養" : "一般修理", km: fmtMoney(v.mileage) + " KM", wo: v.woNo, plant: "示範服務廠", open: true },
+      { date: "2026.06.18", type: "定期保養", km: fmtMoney(Math.max(5000, v.mileage - 10000)) + " KM", wo: "SIM901", plant: "示範服務廠", open: false },
+      { date: "2025.12.04", type: "定期保養", km: fmtMoney(Math.max(5000, v.mileage - 20000)) + " KM", wo: "SIM902", plant: "示範服務廠", open: false },
+      { date: "2025.06.30", type: "板金", km: fmtMoney(Math.max(5000, v.mileage - 24000)) + " KM", wo: "SIM903", plant: "示範服務廠", open: false },
+      { date: "2025.01.15", type: "定期保養", km: fmtMoney(Math.max(5000, v.mileage - 30000)) + " KM", wo: "SIM904", plant: "示範服務廠", open: false },
+      { date: "2024.07.20", type: "一般修理", km: fmtMoney(Math.max(5000, v.mileage - 35000)) + " KM", wo: "SIM905", plant: "示範服務廠", open: false }
+    ];
 
-        '<div class="card-box" style="margin-bottom:14px;">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-            '<h4 style="margin:0;">週期性零件更換紀錄（16 項・橘底＝曾更換、紅底＝已達週期提醒、灰底＝未換過）</h4>' +
-          "</div>" +
-          '<div class="periodic-grid">' +
-            parts.map((p) => {
-              const cls = !p.date ? "p-tile none" : p.alert ? "p-tile alert" : "p-tile";
-              return (
-                '<div class="' + cls + '">' +
-                  '<div class="p-tile-top">' + p.name + "</div>" +
-                  '<div class="p-tile-bot">' + (p.date ? p.date + "<br/>" + p.km : "無紀錄") + "</div>" +
-                "</div>"
-              );
-            }).join("") +
-          "</div>" +
-        "</div>" +
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="hist-back">←</button>
+            <span class="sw-page-title">${esc(plate)}</span>
+            <span class="sw-page-sub">車輛歷史</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <input id="hist-search" class="hist-search-input" type="text" placeholder="搜尋其他車歷（可用小寫）" value="" />
+            <button id="hist-acc-btn" class="top-black-btn">配件安裝</button>
+            <button id="hist-owner-btn" class="hist-person-btn" title="其他車主車歷（空心=無其他車主）">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#111" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20c0-3.8 3.1-6 7-6s7 2.2 7 6"/></svg>
+            </button>
+          </div>
+        </div>
 
-        '<div class="card-box">' +
-          "<h4>歷次進廠工單紀錄</h4>" +
-          '<div class="history-timeline">' +
-            '<div class="hist-card"><div style="font-size:12px;color:#6B7280;">2026/12/29（本次）</div><div style="font-weight:800;margin:4px 0;">' + v.serviceType + '</div><div style="font-size:12.5px;">' + v.mileage.toLocaleString() + ' KM｜工單 ' + v.woNo + '</div><div style="font-size:12px;color:#DC2626;font-weight:700;margin-top:4px;">進行中</div></div>' +
-            '<div class="hist-card"><div style="font-size:12px;color:#6B7280;">2026/06/18</div><div style="font-weight:800;margin:4px 0;">定期保養</div><div style="font-size:12.5px;">' + Math.max(10000, v.mileage - 10200).toLocaleString() + ' KM｜國都新莊廠</div><div style="font-size:12px;color:#16A34A;font-weight:700;margin-top:4px;">已結清</div></div>' +
-            '<div class="hist-card"><div style="font-size:12px;color:#6B7280;">2025/12/04</div><div style="font-weight:800;margin:4px 0;">定期保養＋煞車油</div><div style="font-size:12.5px;">' + Math.max(5000, v.mileage - 20300).toLocaleString() + ' KM｜國都新莊廠</div><div style="font-size:12px;color:#16A34A;font-weight:700;margin-top:4px;">已結清</div></div>' +
-          "</div>" +
-        "</div>" +
-      "</div>";
+        <div class="sw-page-body">
+          <div class="hist-card">
+            <div class="hist-card-head" id="hist-basic-toggle">
+              <span>基本資料</span>
+              <span>${state.historyBasicOpen ? "▲" : "▼"}</span>
+            </div>
+            ${state.historyBasicOpen ? `
+              <div class="hist-basic-grid">
+                <div><strong>車主姓名：</strong>${esc(v.ownerName)}</div>
+                <div><strong>聯絡電話：</strong>${esc(v.phone)}</div>
+                <div><strong>車型年份：</strong>${esc(v.year)} ${esc(v.model)}</div>
+                <div><strong>車身號碼：</strong>SIMVIN00000000001</div>
+                <div><strong>引擎號碼：</strong>SIM-ENG0001</div>
+                <div><strong>目前里程：</strong>${fmtMoney(v.mileage)} KM</div>
+              </div>
+            ` : ""}
+          </div>
 
-    $("hist-plate-select").addEventListener("change", (e) => {
-      state.historyPlate = e.target.value;
-      renderHistory(container);
+          <div class="hist-card">
+            <div style="font-size:13px;font-weight:700;color:#111827;">週期性零件</div>
+            <div class="periodic-16-grid">
+              ${parts.map((p, idx) => `
+                <div class="p16-tile ${p.date ? "has-rec" : "no-rec"}" data-pidx="${idx}">
+                  <div class="p16-top">
+                    ${ico(p.icon === "tire" ? "tire" : p.icon === "brakepad" ? "chassis" : "engine", 24)}
+                    <div class="p16-name">${esc(p.name)}</div>
+                  </div>
+                  <div class="p16-bot">
+                    ${p.date ? `<div>${esc(p.date)}</div><div>${esc(p.km)}</div>` : ""}
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="hist-timeline">
+            ${historyEvents.map((ev) => `
+              <div class="ht-item" data-ht-wo="${esc(ev.wo)}">
+                <div class="ht-date">${ev.date}</div>
+                <div class="ht-line"><span class="ht-dot"></span></div>
+                <div class="ht-type">${ev.type}</div>
+                <div>${ev.km}</div>
+                <div>${ev.wo}</div>
+                <div>${ev.plant}</div>
+                <div class="${ev.open ? "ht-status-open" : "ht-status-done"}">${ev.open ? "未結清" : "已結清"}</div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+
+    $("hist-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    $("hist-basic-toggle").onclick = () => { state.historyBasicOpen = !state.historyBasicOpen; renderHistory(container); };
+    $("hist-acc-btn").onclick = () => showToast(`${plate} 配件安裝紀錄：原廠行車紀錄器、全車隔熱紙（示意）`);
+    $("hist-owner-btn").onclick = () => showToast(`${plate} 無其他車主車歷紀錄`);
+    $("hist-search").onkeydown = (e) => {
+      if (e.key === "Enter" && e.target.value.trim()) {
+        const found = getVehicleByPlate(e.target.value);
+        if (found) {
+          state.historyPlate = found.plate;
+          renderHistory(container);
+        } else {
+          showToast("找不到該車號，請嘗試 TST-1001 或 TST-1002");
+        }
+      }
+    };
+    container.querySelectorAll(".p16-tile").forEach((t) => {
+      t.onclick = () => {
+        const p = parts[Number(t.getAttribute("data-pidx"))];
+        showToast(p.date ? `${p.name}：上次更換 ${p.date}（${p.km}）` : `${p.name}：尚無更換紀錄`);
+      };
     });
-    $("btn-hist-open-wo").addEventListener("click", () => openWorkOrder(v.id, "intake"));
+    container.querySelectorAll(".ht-item").forEach((item) => {
+      item.onclick = () => openWorkOrder(v.id, "order");
+    });
   }
 
-  // ===== 3. 實績管理 (Authentic 1:1 MBIS 據點 vs. 本社) =====
+  // ===== 3. 實績管理 (1:1 p-12.png MBIS 據點實績管理) =====
   function renderPerformance(container) {
     const tabs = [
-      { key: "ops", label: "營運業績" },
-      { key: "keyparts", label: "重點零件銷售" },
-      { key: "periodic", label: "週期零件實施率" },
-      { key: "em", label: "EM明細" }
+      { id: "ops", label: "營運業績" },
+      { id: "parts", label: "重點零件銷售" },
+      { id: "periodic", label: "週期零件實施率" },
+      { id: "em", label: "EM明細" }
     ];
 
     let tableHtml = "";
     if (state.perfTab === "ops") {
-      tableHtml =
-        '<table class="sw-table">' +
-          '<thead><tr><th rowspan="2">項目</th><th colspan="2">有費定保台數</th><th colspan="2">一般有費台數</th><th colspan="2">一般有費收入</th></tr>' +
-          "<tr><th>據點</th><th>本社</th><th>據點</th><th>本社</th><th>據點</th><th>本社</th></tr></thead>" +
-          "<tbody>" +
-            '<tr><td class="row-head">當日</td><td>42</td><td>762</td><td>58</td><td>1,015</td><td>468,200</td><td>8,004,880</td></tr>' +
-            '<tr><td class="row-head">當月</td><td>812</td><td>8,991</td><td>1,084</td><td>11,653</td><td>8,920,400</td><td>92,141,996</td></tr>' +
-            '<tr><td class="row-head">目標</td><td>1,150</td><td>22,940</td><td>1,480</td><td>29,645</td><td>12,200,000</td><td>229,319,721</td></tr>' +
-            '<tr><td class="row-head">推進率</td><td><strong>71%</strong></td><td>39%</td><td><strong>73%</strong></td><td>39%</td><td><strong>73%</strong></td><td>40%</td></tr>' +
-          "</tbody></table>";
-    } else if (state.perfTab === "keyparts") {
-      tableHtml =
-        '<table class="sw-table">' +
-          '<thead><tr><th>重點類別</th><th>據點當月</th><th>據點目標</th><th>據點達成率</th><th>本社平均</th></tr></thead>' +
-          "<tbody>" +
-            "<tr><td>輪胎（條）</td><td>184</td><td>260</td><td style='color:#DC2626;font-weight:800;'>71%</td><td>78%</td></tr>" +
-            "<tr><td>電瓶（顆）</td><td>96</td><td>130</td><td style='color:#D97706;font-weight:800;'>74%</td><td>80%</td></tr>" +
-            "<tr><td>化學品（瓶）</td><td>312</td><td>390</td><td style='color:#16A34A;font-weight:800;'>80%</td><td>76%</td></tr>" +
-          "</tbody></table>";
+      const renderOpsTable = (tbl) => `
+        <table class="mbis-table">
+          <thead>
+            <tr>
+              <th rowspan="2" style="width:90px;"></th>
+              ${tbl.groups.map((g) => `<th colspan="2">${g}</th>`).join("")}
+            </tr>
+            <tr>
+              ${tbl.groups.map(() => `<th class="sub-head">據點</th><th class="sub-head">本社</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>
+            ${tbl.rows.map((r) => `
+              <tr>
+                <td class="row-head">${r.label}</td>
+                ${r.vals.map((val) => `<td>${val}</td>`).join("")}
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+      tableHtml = renderOpsTable(DATA.MBIS_OPS_TABLES.table1) + renderOpsTable(DATA.MBIS_OPS_TABLES.table2);
+    } else if (state.perfTab === "parts") {
+      const rows = [
+        ["輪胎（條）", "10", "160", "200", "80%", "80%"],
+        ["電瓶（顆）", "5", "90", "120", "75%", "75%"],
+        ["前／後煞車來令片（組）", "3", "70", "100", "70%", "75%"],
+        ["化學品套餐（組）", "15", "300", "400", "75%", "80%"],
+        ["空調活性碳濾網（片）", "12", "240", "300", "80%", "80%"],
+        ["雨刷橡皮（組）", "10", "180", "200", "90%", "80%"]
+      ];
+      tableHtml = `
+        <table class="mbis-table">
+          <thead>
+            <tr><th>重點零件項目</th><th>當日（據點）</th><th>當月（據點）</th><th>目標</th><th>據點推進率</th><th>本社平均</th></tr>
+          </thead>
+          <tbody>
+            ${rows.map((r) => `<tr><td class="row-head" style="width:200px;text-align:left;padding-left:14px;">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td><strong>${r[4]}</strong></td><td>${r[5]}</td></tr>`).join("")}
+          </tbody>
+        </table>
+      `;
     } else if (state.perfTab === "periodic") {
-      tableHtml =
-        '<table class="sw-table">' +
-          '<thead><tr><th>週期性零件</th><th>到週期台數</th><th>實際更換台數</th><th>據點實施率</th><th>本社實施率</th></tr></thead>' +
-          "<tbody>" +
-            "<tr><td>煞車油</td><td>210</td><td>162</td><td>77%</td><td>74%</td></tr>" +
-            "<tr><td>空調活性碳濾網</td><td>340</td><td>286</td><td>84%</td><td>79%</td></tr>" +
-            "<tr><td>引擎內部清洗劑</td><td>290</td><td>209</td><td>72%</td><td>69%</td></tr>" +
-          "</tbody></table>";
+      const rows = [
+        ["機油濾清器", "95%", "95%"],
+        ["煞車油（2年/4萬）", "70%", "75%"],
+        ["電瓶（3年）", "60%", "65%"],
+        ["輪胎（胎紋達標）", "55%", "60%"],
+        ["空調濾網（1年/2萬）", "80%", "75%"],
+        ["雨刷橡皮", "75%", "70%"]
+      ];
+      tableHtml = `
+        <table class="mbis-table">
+          <thead><tr><th>週期零件類別</th><th>據點實施率</th><th>本社平均實施率</th></tr></thead>
+          <tbody>
+            ${rows.map((r) => `<tr><td class="row-head" style="width:220px;text-align:left;padding-left:14px;">${r[0]}</td><td><strong>${r[1]}</strong></td><td>${r[2]}</td></tr>`).join("")}
+          </tbody>
+        </table>
+      `;
     } else {
-      tableHtml =
-        '<table class="sw-table">' +
-          '<thead><tr><th>工單號碼</th><th>車號</th><th>專員</th><th>作業類別</th><th>預交達成</th></tr></thead>' +
-          "<tbody>" +
-            "<tr><td>1561313</td><td>APV-2738</td><td>服務專員陳培愷</td><td>EM 5萬定保</td><td style='color:#16A34A;font-weight:800;'>準時（42 分）</td></tr>" +
-            "<tr><td>1561204</td><td>BML-3736</td><td>服務專員林雅婷</td><td>EM 3萬定保</td><td style='color:#16A34A;font-weight:800;'>準時（39 分）</td></tr>" +
-          "</tbody></table>";
+      tableHtml = `
+        <table class="mbis-table">
+          <thead><tr><th>日期</th><th>車號</th><th>車型</th><th>預約時間</th><th>實際完工</th><th>接待專員</th><th>EM 達標</th></tr></thead>
+          <tbody>
+            <tr><td>2026/12/29</td><td>TST-1005</td><td>COROLLA CROSS</td><td>13:35</td><td>14:20（45分）</td><td>服務專員陳培愷</td><td>達標</td></tr>
+            <tr><td>2026/12/29</td><td>TST-1008</td><td>RAV4 2.0</td><td>10:00</td><td>10:42（42分）</td><td>服務專員陳培愷</td><td>達標</td></tr>
+            <tr><td>2026/12/29</td><td>TST-1010</td><td>TOWN ACE</td><td>09:15</td><td>09:58（43分）</td><td>服務專員沈詩涵</td><td>達標</td></tr>
+          </tbody>
+        </table>
+      `;
     }
 
-    container.innerHTML =
-      '<div class="page-header-bar">' +
-        '<h2 class="page-title">據點實績管理 <span style="font-size:13px;color:#6B7280;font-weight:600;">國都新莊廠（連動 MBIS 營運實績）</span></h2>' +
-        '<button class="sw-btn-forest" id="btn-perf-to-warroom">★ 點我對照：進入專員戰情室看個人六類分析 →</button>' +
-      "</div>" +
-      '<div class="sub-tabs">' +
-        tabs.map((t) => '<button class="sub-tab' + (state.perfTab === t.key ? " active" : "") + '" data-perf-tab="' + t.key + '">' + t.label + "</button>").join("") +
-      "</div>" +
-      '<div class="page-scroll">' +
-        '<div style="background:#FEF3C7;border:1px solid #FCD34D;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#92400E;">' +
-          "<strong>現行 SW 畫面說明：</strong>實績管理以「據點 vs. 本社」為單位，專員看不到自己六類哪一項掉隊、是沒開口還是沒成交。點右上角深綠按鈕即可對照新模組「專員戰情室」。" +
-        "</div>" +
-        '<div class="sw-table-wrap">' + tableHtml + "</div>" +
-      "</div>";
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="perf-back">←</button>
+            <span class="sw-page-title">據點實績管理</span>
+            <span class="sw-page-sub">示範保修站</span>
+          </div>
+          <span style="font-size:12px;color:#6b7280;">連動 MBIS 營運實績（示意資料）</span>
+        </div>
+        <div class="sw-underline-tabs">
+          ${tabs.map((t) => `<button class="sw-utab ${state.perfTab === t.id ? "active" : ""}" data-ptab="${t.id}">${t.label}</button>`).join("")}
+        </div>
+        <div class="sw-page-body">${tableHtml}</div>
+      </div>
+    `;
 
-    container.querySelectorAll("[data-perf-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.perfTab = btn.getAttribute("data-perf-tab");
-        renderPerformance(container);
-      });
-    });
-    $("btn-perf-to-warroom").addEventListener("click", () => {
-      state.activeNav = "warroom";
-      state.warRoomTab = "radar";
-      render();
+    $("perf-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    container.querySelectorAll("[data-ptab]").forEach((b) => {
+      b.onclick = () => { state.perfTab = b.getAttribute("data-ptab"); renderPerformance(container); };
     });
   }
 
-  // ===== 4. 模擬功能 (Interactive Quick Price Estimator) =====
+  // ===== 4. 模擬功能 (Quick Maintenance Estimator) =====
   function renderSimulator(container) {
-    const items = [
-      { key: "maint", name: "定期保養基礎套餐（含全合成機油＋濾清器）", unit: "組", price: 3680 },
-      { key: "tire", name: "原廠認證輪胎（含安裝平衡與氣嘴）", unit: "條", price: 4200 },
-      { key: "battery", name: "TOYOTA 原廠電瓶（含電腦設定）", unit: "顆", price: 3680 },
-      { key: "chem", name: "AIR CARE 蒸發器清潔／化學品保養", unit: "組", price: 2540 }
-    ];
-    const total = items.reduce((sum, it) => sum + it.price * (simQuantities[it.key] || 0), 0);
+    const selected = DATA.CATALOG_ITEMS.filter((i) => state.simSelectedCodes.includes(i.code));
+    const total = selected.reduce((sum, i) => sum + i.price, 0);
 
-    container.innerHTML =
-      '<div class="page-header-bar"><h2 class="page-title">模擬功能｜快速估價試算器</h2>' +
-      '<button class="sw-btn-outline" id="btn-sim-reset">歸零重算</button></div>' +
-      '<div class="page-scroll">' +
-        '<div class="card-box">' +
-          "<h4>勾選或調整數量，立即試算給車主的參考報價</h4>" +
-          items.map((it) => {
-            const q = simQuantities[it.key] || 0;
-            return (
-              '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid #E5E7EB;gap:12px;">' +
-                "<div><div style='font-weight:800;'>" + it.name + "</div><div style='font-size:12.5px;color:#6B7280;'>單價 " + fmtMoney(it.price) + " / " + it.unit + "</div></div>" +
-                '<div style="display:flex;align-items:center;gap:10px;">' +
-                  '<button class="sw-btn-outline" data-sim-dec="' + it.key + '" style="min-width:40px;">−</button>' +
-                  '<strong style="min-width:28px;text-align:center;font-size:16px;">' + q + "</strong>" +
-                  '<button class="sw-btn-dark" data-sim-inc="' + it.key + '" style="min-width:40px;">＋</button>' +
-                  '<strong style="min-width:90px;text-align:right;">' + fmtMoney(q * it.price) + "</strong>" +
-                "</div>" +
-              "</div>"
-            );
-          }).join("") +
-          '<div class="total-bar-black"><span>模擬估價合計（含工資與零件）</span><span>' + fmtMoney(total) + "</span></div>" +
-        "</div>" +
-      "</div>";
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="sim-back">←</button>
+            <span class="sw-page-title">模擬功能</span>
+            <span class="sw-page-sub">定保與週期零件快速估價試算</span>
+          </div>
+          <button id="sim-clear" class="top-black-btn">清除試算</button>
+        </div>
+        <div class="sw-page-body">
+          <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:14px;">
+            <div class="hist-card">
+              <div style="font-weight:700;margin-bottom:10px;">點選要加入試算的項目</div>
+              <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+                ${DATA.CATALOG_ITEMS.map((item) => {
+                  const on = state.simSelectedCodes.includes(item.code);
+                  return `
+                    <div class="wo-like-card" style="cursor:pointer;border:${on ? "2px solid #111" : "1px solid #e5e7eb"};" data-sim-code="${item.code}">
+                      <div style="flex:1;">
+                        <div style="font-weight:700;font-size:13px;">${esc(item.name)}</div>
+                        <div style="font-size:11.5px;color:#6b7280;margin-top:2px;">${esc(item.cat)}｜零件 $${fmtMoney(item.partPrice)} / 工資 $${fmtMoney(item.laborPrice)}</div>
+                      </div>
+                      <div style="font-weight:800;font-size:14px;">$${fmtMoney(item.price)}</div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+            <div class="hist-card" style="display:flex;flex-direction:column;justify-content:space-between;">
+              <div>
+                <div style="font-weight:700;margin-bottom:10px;">估價試算明細（${selected.length} 項）</div>
+                ${selected.length ? selected.map((s) => `
+                  <div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f0f0f0;font-size:13px;">
+                    <span>${esc(s.name)}</span><strong>$${fmtMoney(s.price)}</strong>
+                  </div>
+                `).join("") : `<div style="color:#6b7280;font-size:13px;">請於左側點選項目</div>`}
+              </div>
+              <div class="wo-total-black-bar">
+                <span>預估金額合計</span>
+                <span>$ ${fmtMoney(total)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
 
-    container.querySelectorAll("[data-sim-inc]").forEach((b) => b.addEventListener("click", () => {
-      const k = b.getAttribute("data-sim-inc");
-      simQuantities[k] = (simQuantities[k] || 0) + 1;
-      renderSimulator(container);
-    }));
-    container.querySelectorAll("[data-sim-dec]").forEach((b) => b.addEventListener("click", () => {
-      const k = b.getAttribute("data-sim-dec");
-      simQuantities[k] = Math.max(0, (simQuantities[k] || 0) - 1);
-      renderSimulator(container);
-    }));
-    $("btn-sim-reset").addEventListener("click", () => {
-      simQuantities = { maint: 0, tire: 0, battery: 0, chem: 0 };
-      renderSimulator(container);
+    $("sim-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    $("sim-clear").onclick = () => { state.simSelectedCodes = []; renderSimulator(container); };
+    container.querySelectorAll("[data-sim-code]").forEach((el) => {
+      el.onclick = () => {
+        const code = el.getAttribute("data-sim-code");
+        if (state.simSelectedCodes.includes(code)) state.simSelectedCodes = state.simSelectedCodes.filter((c) => c !== code);
+        else state.simSelectedCodes.push(code);
+        renderSimulator(container);
+      };
     });
   }
 
-  // ===== 5. 預約確認 (完成報到 moves vehicle from 預約未入 -> 等候接待!) =====
+  // ===== 5. 預約確認 / 迎賓明細 (1:1 p-13 & p-14 SRA002) =====
   function renderBooking(container) {
-    container.innerHTML =
-      '<div class="page-header-bar"><h2 class="page-title">預約確認／迎賓明細（同 SRA002）</h2>' +
-      '<span style="font-size:13px;color:#6B7280;">點「完成報到」會直接將車輛從看板「預約未入」移至「等候接待」</span></div>' +
-      '<div class="page-scroll">' +
-        '<div class="sw-table-wrap">' +
-          '<table class="sw-table">' +
-            "<thead><tr><th>已入廠</th><th>車號</th><th>工單號碼</th><th>預入時間</th><th>類別</th><th>專員</th><th>聯絡人</th><th>聯絡電話</th><th>確認結果</th><th>報到操作</th></tr></thead>" +
-            "<tbody>" +
-              state.bookings.map((b, idx) =>
-                '<tr class="' + (b.needConfirm ? "row-pink" : "") + '">' +
-                  "<td>" + (b.checkedIn ? "✅" : "—") + "</td>" +
-                  "<td><strong>" + b.plate + "</strong></td>" +
-                  '<td style="color:#1D4ED8;font-weight:700;">' + b.woNo + "</td>" +
-                  "<td>" + b.time + "</td>" +
-                  "<td>" + b.type + "</td>" +
-                  "<td>" + b.sa + "</td>" +
-                  "<td>" + b.contact + "</td>" +
-                  "<td>" + b.phone + "</td>" +
-                  "<td>" + b.status + "</td>" +
-                  "<td>" +
-                    (b.checkedIn
-                      ? '<span style="color:#16A34A;font-weight:800;">已入廠</span>'
-                      : '<button class="sw-btn-emerald" data-checkin-idx="' + idx + '" style="min-height:36px;padding:0 12px;">完成報到</button>') +
-                  "</td>" +
-                "</tr>"
-              ).join("") +
-            "</tbody>" +
-          "</table>" +
-        "</div>" +
-      "</div>";
+    const clk = formatClock();
+    const isConfirm = state.bookingSubTab === "confirm";
 
-    container.querySelectorAll("[data-checkin-idx]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.getAttribute("data-checkin-idx"));
+    const filterHtml = isConfirm
+      ? `
+        <div class="sra-filter-card">
+          <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;">
+            <span>搜尋條件</span><span>▲</span>
+          </div>
+          <div class="sra-filter-row">
+            <div class="sra-field"><label>專員</label><select><option>服務專員陳培愷</option><option>全部</option></select></div>
+            <div class="sra-field"><label>來源</label><select><option>全部</option><option>電話預約</option><option>App預約</option></select></div>
+            <div class="sra-field"><label>對象</label><select><option>全部</option><option>定保</option></select></div>
+            <div class="sra-field"><label>入廠狀態</label><select><option>全部</option><option>未入廠</option><option>已入廠</option></select></div>
+          </div>
+          <div class="sra-legend-row">
+            <div class="sra-field" style="width:240px;">
+              <label>預約入廠日</label>
+              <input type="text" class="green-line" value="${clk.isoDate}" />
+            </div>
+            <div style="display:flex;align-items:center;gap:16px;">
+              <span class="sra-swatch"><span class="sra-box-pink"></span>需預約確認</span>
+              <span class="sra-swatch"><span class="sra-box-lav"></span>App/網路預約工單</span>
+              <button class="top-black-btn" id="sra-search-btn">${ico("search", 13)} 搜尋</button>
+            </div>
+          </div>
+        </div>
+      `
+      : `
+        <div class="sra-filter-card">
+          <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;">
+            <span>搜尋條件</span><span>▲</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1.2fr 0.8fr auto 0.8fr 0.8fr auto;gap:12px;align-items:end;margin-top:10px;">
+            <div class="sra-field"><label>預約入廠日</label><input type="text" class="green-line" value="${clk.isoDate}" /></div>
+            <div class="sra-field"><label>時段</label><select><option>全天</option><option>上午</option><option>下午</option></select></div>
+            <div style="padding-bottom:6px;color:#6b7280;">或</div>
+            <div class="sra-field"><label>時段起</label><select><option>請選擇</option><option>08:30</option><option>13:00</option></select></div>
+            <div class="sra-field"><label>時段迄</label><select><option>請選擇</option><option>12:00</option><option>17:30</option></select></div>
+            <button class="top-black-btn" id="sra-search-btn">${ico("search", 13)} 搜尋</button>
+          </div>
+          <div style="margin-top:10px;font-size:12.5px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;"><input type="checkbox" /> 隱藏已入廠</label>
+          </div>
+        </div>
+      `;
+
+    const tableHtml = isConfirm
+      ? `
+        <table class="sra-table">
+          <thead>
+            <tr>
+              <th>已入廠</th><th>車號</th><th>工單號碼</th><th>預入時間</th><th>預約改期</th>
+              <th>類別</th><th>專員</th><th>聯絡人</th><th>聯絡電話</th><th>確認結果</th><th>儲存</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.bookings.map((b, idx) => `
+              <tr>
+                <td>${b.checkedIn ? "✓" : `<button class="top-black-btn" style="padding:3px 7px;font-size:11px;" data-checkin="${idx}">完成報到</button>`}</td>
+                <td class="${b.needConfirm ? "sra-plate-pink" : b.appBooking ? "sra-plate-lav" : ""}">${esc(b.plate)}</td>
+                <td><span class="sra-wo-link" data-b-plate="${esc(b.plate)}">${esc(b.woNo)}</span></td>
+                <td>${esc(b.time)}</td>
+                <td>${ico("cal", 15)}</td>
+                <td>${esc(b.type)}</td>
+                <td>${esc(b.sa)}</td>
+                <td>${esc(b.contact)}</td>
+                <td>${esc(b.phone)}</td>
+                <td>
+                  <select data-b-status="${idx}" style="border:1px solid #d1d5db;padding:4px 6px;border-radius:2px;">
+                    ${["請選擇", "已確認", "改期", "取消", "未接"].map((opt) => `<option value="${opt}" ${b.status === opt ? "selected" : ""}>${opt}</option>`).join("")}
+                  </select>
+                </td>
+                <td><button style="border:none;background:none;color:#111;" data-b-save="${idx}" title="儲存確認結果">${ico("save", 16)}</button></td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `
+      : `
+        <table class="sra-table">
+          <thead>
+            <tr>
+              <th>已入廠</th><th>預入時間</th><th>預約改期</th><th>接待專員</th><th>車號</th>
+              <th>車主</th><th>聯絡電話</th><th>類別</th><th>入廠原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.bookings.map((b, idx) => `
+              <tr>
+                <td>${b.checkedIn ? "✓" : `<button class="top-black-btn" style="padding:3px 7px;font-size:11px;" data-checkin="${idx}">完成報到</button>`}</td>
+                <td>${esc(b.time)}</td>
+                <td>${ico("cal", 15)}</td>
+                <td>${esc(b.sa)}</td>
+                <td><span class="sra-wo-link" data-b-plate="${esc(b.plate)}">${esc(b.plate)}</span></td>
+                <td>${esc(b.contact)}</td>
+                <td>${esc(b.phone)}</td>
+                <td>${esc(b.type)}</td>
+                <td style="text-align:left;max-width:260px;">${esc(b.reason || "定期保養")}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="bk-back">←</button>
+            <span class="sw-page-title">預約查詢與通知 (SRA002)</span>
+          </div>
+        </div>
+        <div class="sw-underline-tabs">
+          <button class="sw-utab ${isConfirm ? "active" : ""}" data-bk-sub="confirm">預約確認</button>
+          <button class="sw-utab ${!isConfirm ? "active" : ""}" data-bk-sub="welcome">迎賓明細</button>
+        </div>
+        <div class="sw-page-body">
+          ${filterHtml}
+          ${tableHtml}
+        </div>
+      </div>
+    `;
+
+    $("bk-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    container.querySelectorAll("[data-bk-sub]").forEach((b) => {
+      b.onclick = () => { state.bookingSubTab = b.getAttribute("data-bk-sub"); renderBooking(container); };
+    });
+    const sb = $("sra-search-btn");
+    if (sb) sb.onclick = () => showToast("已更新今日預約清單");
+
+    container.querySelectorAll("[data-b-status]").forEach((sel) => {
+      sel.onchange = () => {
+        const idx = Number(sel.getAttribute("data-b-status"));
+        state.bookings[idx].status = sel.value;
+        if (sel.value === "已確認") state.bookings[idx].needConfirm = false;
+      };
+    });
+    container.querySelectorAll("[data-b-save]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute("data-b-save"));
+        showToast(`已儲存 ${state.bookings[idx].plate} 確認結果：${state.bookings[idx].status}`);
+        renderBooking(container);
+      };
+    });
+    container.querySelectorAll("[data-checkin]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.getAttribute("data-checkin"));
         const bk = state.bookings[idx];
         bk.checkedIn = true;
+        bk.status = "已確認";
         bk.needConfirm = false;
-        bk.status = "已入廠";
-        const car = state.vehicles.find((v) => v.plate === bk.plate);
-        if (car && (car.stage === "booked" || car.stage === "noshow")) {
-          car.stage = "waiting";
-          car.cardColor = "white";
+        const veh = getVehicleByPlate(bk.plate);
+        if (veh && (veh.stage === "booked" || veh.stage === "noshow")) {
+          veh.stage = "waiting";
+          veh.anprIn = true;
         }
-        showToast(bk.plate + " 已完成報到！看板已移至「等候接待」");
+        showToast(`${bk.plate} 完成報到！已自動移至 SA 看板「等候接待」`);
         renderBooking(container);
-      });
+      };
+    });
+    container.querySelectorAll("[data-b-plate]").forEach((lnk) => {
+      lnk.onclick = () => {
+        const v = getVehicleByPlate(lnk.getAttribute("data-b-plate"));
+        if (v) openWorkOrder(v.id, "intake");
+      };
     });
   }
 
-  // ===== 6. 商品知識 =====
+  // ===== 6. 商品知識專區 (1:1 p-15.png) =====
   function renderKnowledge(container) {
-    const tabs = [
-      { key: "tire", label: "輪胎商品知識專區 (3)" },
-      { key: "battery", label: "電瓶商品知識專區 (2)" },
-      { key: "chem", label: "化學品專區 (2)" },
-      { key: "periodic", label: "週期性零件專區 (2)" }
-    ];
-    const items = DATA.PRODUCT_KNOWLEDGE[state.knowledgeTab] || [];
+    const tabKeys = ["tire", "battery", "chem", "periodic"];
+    const cur = DATA.PRODUCT_KNOWLEDGE[state.knowledgeTab] || DATA.PRODUCT_KNOWLEDGE.tire;
 
-    container.innerHTML =
-      '<div class="page-header-bar"><h2 class="page-title">商品知識專區（重點推販／週期性零件白話說明）</h2></div>' +
-      '<div class="sub-tabs">' +
-        tabs.map((t) => '<button class="sub-tab' + (state.knowledgeTab === t.key ? " active" : "") + '" data-k-tab="' + t.key + '">' + t.label + "</button>").join("") +
-      "</div>" +
-      '<div class="page-scroll">' +
-        items.map((it) =>
-          '<div class="card-box" style="margin-bottom:12px;">' +
-            '<h4 style="color:#0F2B26;">📘 ' + it.title + "</h4>" +
-            '<p style="margin:0;font-size:14px;color:#374151;line-height:1.6;">' + it.body + "</p>" +
-          "</div>"
-        ).join("") +
-      "</div>";
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="kn-back">←</button>
+            <span class="sw-page-title">商品知識專區</span>
+          </div>
+        </div>
+        <div class="sw-underline-tabs">
+          ${tabKeys.map((k) => `
+            <button class="sw-utab ${state.knowledgeTab === k ? "active" : ""}" data-kntab="${k}">${esc(DATA.PRODUCT_KNOWLEDGE[k].label)}</button>
+          `).join("")}
+        </div>
+        <div class="sw-page-body">
+          <div class="sw-folder-card">
+            ${cur.items.map((it, idx) => `
+              <div class="sw-folder-row ${it.type === "doc" ? "is-doc" : ""}" data-kn-idx="${idx}">
+                ${it.type === "folder" ? ico("folder", 17) : ico("doc", 16)}
+                <span>${esc(it.title)}</span>
+              </div>
+              ${state.knowledgeOpenIdx === idx ? `<div class="sw-folder-detail">${esc(it.body)}</div>` : ""}
+            `).join("")}
+          </div>
+        </div>
+      </div>
+    `;
 
-    container.querySelectorAll("[data-k-tab]").forEach((b) => b.addEventListener("click", () => {
-      state.knowledgeTab = b.getAttribute("data-k-tab");
-      renderKnowledge(container);
-    }));
+    $("kn-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    container.querySelectorAll("[data-kntab]").forEach((b) => {
+      b.onclick = () => { state.knowledgeTab = b.getAttribute("data-kntab"); state.knowledgeOpenIdx = 0; renderKnowledge(container); };
+    });
+    container.querySelectorAll("[data-kn-idx]").forEach((row) => {
+      row.onclick = () => {
+        const i = Number(row.getAttribute("data-kn-idx"));
+        state.knowledgeOpenIdx = state.knowledgeOpenIdx === i ? -1 : i;
+        renderKnowledge(container);
+      };
+    });
   }
 
-  // ===== 7. CS 圖書館 =====
+  // ===== 7. CS 圖書館 (1:1 p-16.png) =====
   function renderCsLibrary(container) {
-    container.innerHTML =
-      '<div class="page-header-bar"><h2 class="page-title">CS 圖書館（各類異議對應與服務標準・僅供內部使用）</h2></div>' +
-      '<div class="page-scroll">' +
-        DATA.CS_LIBRARY.map((c) =>
-          '<div class="card-box" style="margin-bottom:12px;">' +
-            '<span style="display:inline-block;background:#EFF6FF;color:#1D4ED8;font-size:11.5px;font-weight:800;padding:3px 8px;border-radius:999px;margin-bottom:6px;">' + c.tag + "</span>" +
-            "<h4>" + c.title + "</h4>" +
-            '<p style="margin:0;color:#374151;line-height:1.6;">' + c.body + "</p>" +
-          "</div>"
-        ).join("") +
-      "</div>";
+    const curTab = DATA.CS_LIBRARY_TABS.find((t) => t.id === state.csTab) || DATA.CS_LIBRARY_TABS[0];
+    const q = state.csSearch.trim();
+    const list = q
+      ? curTab.items.filter((i) => i.title.includes(q) || i.body.includes(q))
+      : curTab.items;
+
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="cs-back">←</button>
+            <span class="sw-page-title">CS 圖書館</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="psd-input-wrap" style="padding:5px 10px;width:240px;">
+              ${ico("search", 14)}
+              <input id="cs-search-input" type="text" placeholder="關鍵字搜尋" value="${esc(state.csSearch)}" />
+            </div>
+            <button id="cs-reset-btn" class="top-black-btn">重設查詢</button>
+          </div>
+        </div>
+        <div class="sw-underline-tabs">
+          ${DATA.CS_LIBRARY_TABS.map((t) => `
+            <button class="sw-utab ${state.csTab === t.id ? "active" : ""}" data-cstab="${t.id}">${esc(t.label)}</button>
+          `).join("")}
+        </div>
+        <div class="sw-page-body">
+          <div class="sw-folder-card">
+            ${list.map((it, idx) => `
+              <div class="sw-folder-row" data-cs-idx="${idx}">
+                ${ico("folder", 17)}
+                <span>${esc(it.title)}</span>
+              </div>
+              ${state.csOpenIdx === idx ? `<div class="sw-folder-detail">${esc(it.body)}</div>` : ""}
+            `).join("")}
+          </div>
+          <div class="cs-red-notice">CS圖書館資料僅供內部使用，嚴禁透過任何形式外流</div>
+        </div>
+      </div>
+    `;
+
+    $("cs-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    $("cs-search-input").oninput = (e) => { state.csSearch = e.target.value; renderCsLibrary(container); };
+    $("cs-reset-btn").onclick = () => { state.csSearch = ""; renderCsLibrary(container); };
+    container.querySelectorAll("[data-cstab]").forEach((b) => {
+      b.onclick = () => { state.csTab = b.getAttribute("data-cstab"); state.csOpenIdx = 0; renderCsLibrary(container); };
+    });
+    container.querySelectorAll("[data-cs-idx]").forEach((row) => {
+      row.onclick = () => {
+        const i = Number(row.getAttribute("data-cs-idx"));
+        state.csOpenIdx = state.csOpenIdx === i ? -1 : i;
+        renderCsLibrary(container);
+      };
+    });
   }
 
-  // ===== 8. AI智典 (Authentic Blue Header + Interactive Q&A) =====
+  // ===== 8. AI智典 (1:1 p-17 & p-18 Dual-Column Knowledge) =====
   function renderAiDict(container) {
-    const quickQs = [
-      "車主自備機油要怎麼註記跟說明保固？",
-      "看板出現綠色卡片（技師追加）怎麼處理？",
-      "油電車（Hybrid）電瓶沒電有什麼前兆？",
-      "iPad 轉圈圈或跳出「字串被截斷」怎麼排除？"
+    const samples = [
+      "車主自備機油要怎麼註記與提醒保固？",
+      "中間報告綠卡轉待修怎麼操作？",
+      "油電車 12V 電瓶沒電前有前兆嗎？",
+      "iPad 一直轉圈圈或跳字串截斷怎麼排除？"
     ];
 
-    container.innerHTML =
-      '<div class="page-scroll" style="padding:12px 16px;">' +
-        '<div class="aidict-shell">' +
-          '<div class="aidict-head">' +
-            "<span>🤖 AI智典（SW 內建知識庫）</span>" +
-            '<span style="font-size:12px;font-weight:600;background:rgba(255,255,255,0.2);padding:4px 10px;border-radius:999px;">查規範／車輛知識・與「專員戰情室」明確分工</span>' +
-          "</div>" +
-          '<div class="aidict-tip">結構化提問範例：(年份 + 車名 + 部位 + 現象或是問題描述 + 預期需求)</div>' +
-          '<div class="aidict-chat" id="aidict-chat">' +
-            state.aiMessages.map((m) => '<div class="chat-bubble ' + m.role + '">' + m.text + "</div>").join("") +
-          "</div>" +
-          '<div style="padding:8px 14px;background:#FFFFFF;border-top:1px solid #E5E7EB;display:flex;gap:6px;flex-wrap:wrap;">' +
-            quickQs.map((q) => '<button class="sw-btn-outline" data-quick-q="' + q + '" style="min-height:34px;font-size:12px;padding:0 10px;">' + q + "</button>").join("") +
-          "</div>" +
-          '<form class="aidict-input-row" id="aidict-form">' +
-            '<input class="aidict-input" id="aidict-input" type="text" placeholder="請輸入您的問題..." />' +
-            '<button type="submit" class="sw-btn-dark" style="background:#1E88E5;">填完送出</button>' +
-          "</form>" +
-        "</div>" +
-      "</div>";
+    const robotSvg = `<svg viewBox="0 0 36 36" width="34" height="34"><circle cx="18" cy="18" r="17" fill="#e8f3ff" stroke="#90caf9"/><rect x="10" y="13" width="16" height="12" rx="4" fill="#fff" stroke="#1e88e5" stroke-width="1.6"/><circle cx="14.5" cy="19" r="1.6" fill="#1e88e5"/><circle cx="21.5" cy="19" r="1.6" fill="#1e88e5"/><path d="M18 8v5" stroke="#f59e0b" stroke-width="2"/><circle cx="18" cy="8" r="2" fill="#f59e0b"/></svg>`;
 
-    const chatEl = $("aidict-chat");
-    chatEl.scrollTop = chatEl.scrollHeight;
+    container.innerHTML = `
+      <div class="aidict-wrap">
+        <div class="aidict-blue-head">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <button class="sw-back-btn" id="ai-back" style="color:#fff;">←</button>
+            <span class="aidict-blue-title">AI智典</span>
+          </div>
+          <div class="aidict-head-icons">
+            <button class="aidict-circle-icon" id="ai-menu-btn" title="歷史紀錄">≡</button>
+            <button class="aidict-circle-icon" id="ai-help-btn" title="提問說明">?</button>
+          </div>
+        </div>
+        <div class="aidict-subbar">
+          <span>▸ 結構化提問範例(年份+車名+部位+現象或是問題描述+預期需求)</span>
+        </div>
+        <div class="aidict-chat-area" id="ai-chat-area">
+          ${state.aiMessages.map((m) => {
+            if (m.greeting) {
+              return `<div style="display:flex;align-items:center;gap:10px;">${robotSvg}<div style="background:#f3f4f6;padding:10px 14px;border-radius:8px;font-size:13.5px;">${esc(m.text)}</div></div>`;
+            }
+            if (m.role === "user") {
+              return `<div style="align-self:flex-end;background:#1e88e5;color:#fff;padding:9px 14px;border-radius:8px;font-size:13.5px;max-width:70%;">${esc(m.text)}</div>`;
+            }
+            return `
+              <div class="aidict-dual-grid">
+                <div class="aidict-col-box">
+                  <div style="display:flex;gap:10px;align-items:flex-start;">
+                    <div style="flex-shrink:0;">${robotSvg}</div>
+                    <div style="font-size:13px;line-height:1.65;white-space:pre-line;">${esc(m.internal)}</div>
+                  </div>
+                  <div class="aidict-col-tag">內部售後知識回答區</div>
+                </div>
+                <div class="aidict-col-box">
+                  <div style="display:flex;gap:10px;align-items:flex-start;">
+                    <div style="flex-shrink:0;">${robotSvg}</div>
+                    <div style="font-size:13px;line-height:1.65;white-space:pre-line;">
+                      <div style="color:#6b7280;font-size:11.5px;margin-bottom:6px;">&lt;【注意】本回覆由AI模型產生，可能包含錯誤資訊。建議在使用這些內容進行決策前，請務必進行人工確認。&gt;</div>
+                      ${esc(m.external)}
+                    </div>
+                  </div>
+                  <div class="aidict-col-tag">AI 外部知識回答區</div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+        <div style="padding:6px 16px;background:#fafafa;border-top:1px solid #f0f0f0;display:flex;gap:6px;flex-wrap:wrap;">
+          ${samples.map((s) => `<button class="wo-remind-pill" style="border:1px solid #d1d5db;cursor:pointer;" data-ai-q="${esc(s)}">${esc(s)}</button>`).join("")}
+        </div>
+        <div class="aidict-input-bar">
+          <button class="aidict-mic-btn" title="語音輸入（模擬）">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          </button>
+          <input id="ai-input" class="aidict-input" type="text" placeholder="請輸入您的問題" />
+          <button id="ai-send" class="aidict-send-btn">填完送出</button>
+        </div>
+      </div>
+    `;
 
     function askAi(q) {
-      if (!q.trim()) return;
-      state.aiMessages.push({ role: "user", text: q.trim() });
-      const hit = DATA.AIDICT_ANSWERS.find((a) => a.keywords.some((k) => q.includes(k)));
-      const reply = hit
-        ? hit.answer
-        : "【AI智典】收到您的提問「" + q.trim() + "」。此模擬版已收錄『自備機油規範』『綠卡中報處理』『油電車電瓶』『iPad 網路與截斷排除』等常見知識；若想看個人六類雷達或練銷售話術，請點左側第 8 項「專員戰情室 ★」。";
-      state.aiMessages.push({ role: "bot", text: reply });
+      const text = String(q || "").trim();
+      if (!text) return;
+      state.aiMessages.push({ role: "user", text });
+      const hit = DATA.AIDICT_ANSWERS.find((a) => a.keywords.some((k) => text.includes(k)));
+      state.aiMessages.push({
+        role: "bot",
+        internal: hit
+          ? hit.internal
+          : "一、內部規範查詢結果\n目前題庫已收錄「自備機油」「中報綠卡轉待修」「油電車電瓶」「iPad 轉圈與截斷排除」等常見規範，請點選上方快速範例或輸入關鍵字查詢。",
+        external: hit
+          ? hit.external
+          : "【提問意圖摘要】您想查詢服務廠內部作業或車輛知識。\n\n結論先行：建議依照「年份＋車名＋部位＋現象＋預期需求」結構提問，可獲得最精準的處置步驟。"
+      });
       renderAiDict(container);
+      const area = $("ai-chat-area");
+      if (area) area.scrollTop = area.scrollHeight;
     }
 
-    container.querySelectorAll("[data-quick-q]").forEach((b) => b.addEventListener("click", () => askAi(b.getAttribute("data-quick-q"))));
-    $("aidict-form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const val = $("aidict-input").value;
-      askAi(val);
+    $("ai-back").onclick = () => { state.activeNav = "kanban"; render(); };
+    $("ai-menu-btn").onclick = () => showToast("對話紀錄已保存於本次模擬");
+    $("ai-help-btn").onclick = () => showToast("格式：年份+車名+部位+現象+預期需求");
+    $("ai-send").onclick = () => askAi($("ai-input").value);
+    $("ai-input").onkeydown = (e) => { if (e.key === "Enter") askAi(e.target.value); };
+    container.querySelectorAll("[data-ai-q]").forEach((b) => {
+      b.onclick = () => askAi(b.getAttribute("data-ai-q"));
     });
   }
 
-  // ===== 9. 第 8 項：專員戰情室 ★ (3 Tabs: Radar+Funnel | DISC Quiz | Manager Board) =====
+  // ===== 9. 第 8 項：專員戰情室 ★ (Preserved Verbatim) =====
   function renderWarRoom(container) {
     const sa = getActiveSa();
     const profile = getProfile(sa.personality);
@@ -849,7 +1267,7 @@
 
         '<div class="card-box">' +
           "<h3>個人三層銷售漏斗（連動真實 SW 工單與中報）</h3>" +
-          '<p style="font-size:12.5px;color:#6B7280;margin:0 0 12px;">去「SA看板 → 點綠卡 AKF-1316 → ⑤ 中間報告」點「同意追加／轉待修／刪除」，這裡的數字會即時跳動！</p>' +
+          '<p style="font-size:12.5px;color:#6B7280;margin:0 0 12px;">去「SA看板 → 點綠卡 TST-1002 → ⑤ 中間報告」點「同意追加／轉待修／刪除」，這裡的數字會即時跳動！</p>' +
           '<div class="funnel-step">' +
             '<div style="display:flex;justify-content:space-between;"><strong>① 銷售機會（達週期零件／技師追加）</strong><strong>' + opp + " 筆</strong></div>" +
             '<div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:100%;background:#0F2B26;"></div></div>' +
@@ -1012,217 +1430,524 @@
     });
   }
 
-  // ===== 10. Full 6-Tab Work Order Flow =====
+
+  // ===== 10. Full 6-Tab Work Order Flow (1:1 p-25 ~ p-44) =====
   function renderWorkOrder(container) {
-    const v = getVehicle(state.activeVehicleId) || state.vehicles[0];
+    const v = getVehicleById(state.activeWoId) || state.vehicles[0];
+    state.activeWoId = v.id;
+
+    // Sub-views (環車檢查 p-28 / 服務項目 p-33 / 商品型錄 p-35)
+    if (state.activeWoSub === "walkaround") { renderWoWalkaround(container, v); return; }
+    if (state.activeWoSub === "services") { renderWoServices(container, v); return; }
+    if (state.activeWoSub === "catalog") { renderWoCatalog(container, v); return; }
+
     const clk = formatClock();
-    const pendingAddons = v.midAddons.filter((a) => a.status === "pending").length;
     const tabs = [
-      { key: "intake", label: "① 入廠接待" },
-      { key: "order", label: "② 工單開立" },
-      { key: "cost", label: "③ 費用說明" },
-      { key: "confirm", label: "④ 工單確認" },
-      { key: "midreport", label: "⑤ 中間報告", badge: pendingAddons },
-      { key: "delivery", label: "⑥ 交車說明" }
+      { id: "intake", label: "入廠接待", icon: "car" },
+      { id: "order", label: "工單開立", icon: "doc" },
+      { id: "cost", label: "費用說明", icon: "dollar" },
+      { id: "confirm", label: "工單確認", icon: "checkBox" },
+      { id: "midreport", label: "中間報告", icon: "doc" },
+      { id: "delivery", label: "交車說明", icon: "bag" }
     ];
 
-    container.innerHTML =
-      '<div class="wo-header">' +
-        '<div class="wo-header-left">' +
-          '<button class="sw-btn-outline internal-only" id="btn-wo-home" style="min-height:36px;padding:0 10px;">⌂ 回看板</button>' +
-          '<span class="wo-plate">' + v.plate + "</span>" +
-          '<span class="wo-meta">（工單：' + v.woNo + "）" + v.serviceType + "｜" + v.model + "</span>" +
-          '<span class="wo-meta" style="margin-left:8px;">' + clk.time + " " + clk.date + "</span>" +
-        "</div>" +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
-          '<button class="sw-btn-forest internal-only" id="btn-toggle-clean-mode">' +
-            (state.customerCleanMode ? "退出給客人看模式" : "👁 一鍵「給客人看」純淨模式") +
-          "</button>" +
-        "</div>" +
-      "</div>" +
-      '<div class="wo-tabs">' +
-        tabs.map((t) =>
-          '<button class="wo-tab' + (state.activeWoTab === t.key ? " active" : "") + '" data-wo-tab="' + t.key + '">' +
-            t.label +
-            (t.badge ? ' <span class="wo-tab-badge">' + t.badge + "</span>" : "") +
-          "</button>"
-        ).join("") +
-      "</div>" +
-      '<div id="wo-tab-content" class="page-scroll" style="padding:14px 16px 24px;"></div>';
+    container.innerHTML = `
+      <div class="wo-shell">
+        <div class="wo-top-bar">
+          <div class="wo-top-left">
+            <button class="wo-home-btn" id="wo-go-home" title="回到 SA 管理看板">${ico("home", 18)}</button>
+            <span class="wo-plate-h">${esc(v.plate)}</span>
+            <span class="wo-no-h">(工單：${esc(v.woNo)}) ${esc(v.serviceType)}</span>
+            <span class="wo-clock-h">${clk.time}</span>
+            <span class="wo-date-h">${clk.date}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="wo-sc-btn is-outline" id="wo-open-services">服務項目</button>
+            <button class="wo-sc-btn is-outline" id="wo-open-catalog">商品型錄</button>
+            <button class="wo-sc-btn is-outline" id="wo-toggle-clean">${state.customerCleanMode ? "返回專員畫面" : "給客人看"}</button>
+          </div>
+        </div>
+        <div class="wo-tabs-bar">
+          ${tabs.map((t) => `
+            <button class="wo-tab-btn ${state.activeWoTab === t.id ? "active" : ""}" data-wotab="${t.id}">
+              ${ico(t.icon, 14)}<span>${t.label}</span>
+            </button>
+          `).join("")}
+        </div>
+        <div class="wo-body" id="wo-body"></div>
+      </div>
+    `;
 
-    const homeBtn = $("btn-wo-home");
-    if (homeBtn) homeBtn.addEventListener("click", () => { state.activeNav = "kanban"; render(); });
-    const cleanBtn = $("btn-toggle-clean-mode");
-    if (cleanBtn) cleanBtn.addEventListener("click", () => {
-      state.customerCleanMode = !state.customerCleanMode;
-      render();
-    });
-    container.querySelectorAll("[data-wo-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeWoTab = btn.getAttribute("data-wo-tab");
-        renderWorkOrder(container);
-      });
+    $("wo-go-home").onclick = () => { state.activeNav = "kanban"; render(); };
+    $("wo-open-services").onclick = () => { state.activeWoSub = "services"; renderWorkOrder(container); };
+    $("wo-open-catalog").onclick = () => { state.activeWoSub = "catalog"; renderWorkOrder(container); };
+    $("wo-toggle-clean").onclick = () => { state.customerCleanMode = !state.customerCleanMode; render(); };
+    container.querySelectorAll("[data-wotab]").forEach((b) => {
+      b.onclick = () => { state.activeWoTab = b.getAttribute("data-wotab"); renderWorkOrder(container); };
     });
 
-    const body = $("wo-tab-content");
-    if (state.activeWoTab === "intake") renderWoIntake(body, v);
-    else if (state.activeWoTab === "order") renderWoOrder(body, v);
-    else if (state.activeWoTab === "cost") renderWoCost(body, v);
-    else if (state.activeWoTab === "confirm") renderWoConfirm(body, v);
-    else if (state.activeWoTab === "midreport") renderWoMidReport(body, v);
-    else renderWoDelivery(body, v);
+    const body = $("wo-body");
+    switch (state.activeWoTab) {
+      case "intake": renderWoIntake(body, v); break;
+      case "order": renderWoOrder(body, v); break;
+      case "cost": renderWoCost(body, v); break;
+      case "confirm": renderWoConfirm(body, v); break;
+      case "midreport": renderWoMidReport(body, v); break;
+      case "delivery": renderWoDelivery(body, v); break;
+      default: renderWoIntake(body, v);
+    }
   }
 
-  // ① 入廠接待
+  // ----- Tab 1: 入廠接待 (1:1 p-25.png) -----
   function renderWoIntake(body, v) {
-    const oils = ["E", "1/4", "1/2", "3/4", "F"];
-    const stays = ["在廠", "離廠", "取送"];
-    const allNotes = ["預約車已入廠", "原廠踏墊", "異常踏墊", "洗車", "洗車券", "車內吸塵", "自備機油", "剩油帶回", "舊品確認", "指定技師"];
+    const col1 = ["預約車已入廠", "洗車", "自備機油", "指定技師"];
+    const col2 = ["原廠踏墊", "洗車券", "剩油帶回"];
+    const col3 = ["異常踏墊", "車內吸塵", "舊品確認"];
 
-    body.innerHTML =
-      '<div class="card-box" style="margin-bottom:14px;">' +
-        '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:14px;">' +
-          '<div><div style="font-size:12px;color:#6B7280;margin-bottom:4px;">油量登記</div><div class="seg-group">' +
-            oils.map((o) => '<button class="seg-btn' + (v.oilLevel === o ? " active" : "") + '" data-oil="' + o + '">' + o + "</button>").join("") +
-          "</div></div>" +
-          '<div><div style="font-size:12px;color:#6B7280;margin-bottom:4px;">候車方式</div><div class="seg-group">' +
-            stays.map((s) => '<button class="seg-btn' + (v.stayType === s ? " active" : "") + '" data-stay="' + s + '">' + s + "</button>").join("") +
-          "</div></div>" +
-          '<div><div style="font-size:12px;color:#6B7280;margin-bottom:4px;">目前里程數 (KM)</div>' +
-            '<input id="intake-mileage" type="number" value="' + v.mileage + '" style="height:40px;padding:0 10px;border:1px solid #D1D5DB;border-radius:6px;width:140px;font-weight:700;"/>' +
-          "</div>" +
-        "</div>" +
-        '<div style="margin-bottom:12px;">' +
-          '<label style="display:block;font-size:12.5px;font-weight:800;margin-bottom:4px;">顧客需求（可精簡記錄，避免字數截斷）</label>' +
-          '<textarea id="intake-req" rows="2" style="width:100%;padding:8px 10px;border:1px solid #D1D5DB;border-radius:6px;">' + v.customerRequest + "</textarea>" +
-        "</div>" +
-        '<div style="margin-bottom:14px;">' +
-          '<div style="font-size:12.5px;font-weight:800;margin-bottom:8px;">各項顧客註記（符合就打勾）</div>' +
-          '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;">' +
-            allNotes.map((n) =>
-              '<label style="display:flex;align-items:center;gap:6px;font-size:13px;background:#F9FAFB;padding:8px;border-radius:6px;border:1px solid #E5E7EB;cursor:pointer;">' +
-                '<input type="checkbox" data-note-chk="' + n + '"' + (v.notesChecked.includes(n) ? " checked" : "") + " /> " + n +
-              "</label>"
-            ).join("") +
-          "</div>" +
-        "</div>" +
-        '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-          '<button class="sw-btn-dark" id="btn-intake-save">✓ 暫存資料</button>' +
-          '<button class="sw-btn-emerald" id="btn-intake-next">下一步：② 工單開立 →</button>' +
-        "</div>" +
-      "</div>";
+    const cbHtml = (arr) => arr.map((lbl) => `
+      <label style="display:flex;align-items:center;gap:8px;padding:7px 0;font-size:13px;cursor:pointer;">
+        <input type="checkbox" data-note-cb="${lbl}" ${v.notesChecked.includes(lbl) ? "checked" : ""} />
+        <span>${lbl}</span>
+      </label>
+    `).join("");
 
-    body.querySelectorAll("[data-oil]").forEach((b) => b.addEventListener("click", () => { v.oilLevel = b.getAttribute("data-oil"); renderWoIntake(body, v); }));
-    body.querySelectorAll("[data-stay]").forEach((b) => b.addEventListener("click", () => { v.stayType = b.getAttribute("data-stay"); v.isInShop = v.stayType === "在廠"; renderWoIntake(body, v); }));
-    body.querySelectorAll("[data-note-chk]").forEach((chk) => chk.addEventListener("change", () => {
-      const val = chk.getAttribute("data-note-chk");
-      if (chk.checked && !v.notesChecked.includes(val)) v.notesChecked.push(val);
-      if (!chk.checked) v.notesChecked = v.notesChecked.filter((x) => x !== val);
-      v.customerNote = v.notesChecked.join("、") || "無特殊註記";
-    }));
-    $("btn-intake-save").addEventListener("click", () => {
-      v.mileage = Number($("intake-mileage").value) || v.mileage;
-      v.customerRequest = $("intake-req").value;
-      showToast("入廠接待資料已暫存！");
+    body.innerHTML = `
+      <div class="wo-card">
+        <div style="display:grid;grid-template-columns:1fr 1fr auto auto;gap:14px;align-items:end;margin-bottom:14px;">
+          <div class="sra-field"><label>作業類別</label><select><option>一般維修</option><option>定期保養</option><option>板噴作業</option></select></div>
+          <div class="sra-field"><label>工作內容</label><select><option>${esc(v.serviceType)}</option><option>請選擇</option><option>定期保養</option><option>一般修理</option></select></div>
+          <div class="wo-seg-group">
+            ${["在廠", "離場", "取送"].map((st) => `<button class="wo-seg-btn ${v.stayType === st ? "active" : ""}" data-stay="${st}">${st}</button>`).join("")}
+          </div>
+          <div class="wo-seg-group">
+            ${["RR", "FIR", "檢診"].map((tg) => `<button class="wo-seg-btn ${v.checkTags.includes(tg) ? "active" : ""}" data-ctag="${tg}">${tg}</button>`).join("")}
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:auto 160px 1fr;gap:18px;align-items:end;">
+          <div>
+            <div style="font-size:11px;color:#6b7280;margin-bottom:4px;">油量</div>
+            <div class="wo-seg-group">
+              ${["E", "1/4", "1/2", "3/4", "F"].map((lv) => `<button class="wo-seg-btn ${v.oilLevel === lv ? "active" : ""}" data-oil="${lv}">${lv}</button>`).join("")}
+            </div>
+          </div>
+          <div class="sra-field">
+            <label>里程數</label>
+            <input id="wo-mileage" type="number" value="${v.mileage}" />
+          </div>
+          <div class="sra-field">
+            <label>顧客需求</label>
+            <input id="wo-req" type="text" value="${esc(v.customerRequest)}" />
+          </div>
+        </div>
+      </div>
+
+      <div class="wo-card">
+        <div style="font-weight:700;font-size:13px;margin-bottom:10px;">檢診註記</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:10px;">
+          <div class="sra-field"><label>現象</label><input type="text" placeholder="請輸入顧客反映現象" /></div>
+          <div class="sra-field"><label>原因</label><input type="text" placeholder="技師查修原因" /></div>
+          <div class="sra-field"><label>處理方式</label><input type="text" placeholder="處置方式" /></div>
+        </div>
+        <div class="sra-field" style="max-width:460px;"><label>其他</label><input type="text" placeholder="其他補充說明" /></div>
+      </div>
+
+      <div class="wo-card" style="display:grid;grid-template-columns:1fr 1fr 1fr 160px;gap:14px;align-items:center;">
+        <div>${cbHtml(col1)}</div>
+        <div>${cbHtml(col2)}</div>
+        <div>${cbHtml(col3)}</div>
+        <div id="wo-open-walkaround" style="text-align:center;cursor:pointer;padding:6px;border:1px dashed #d1d5db;border-radius:4px;" title="點擊進入環車檢查">
+          <svg viewBox="0 0 90 150" width="78" height="128">
+            <rect x="20" y="14" width="50" height="122" rx="22" fill="#f9fafb" stroke="#6b7280" stroke-width="1.6"/>
+            <rect x="27" y="42" width="36" height="24" rx="5" fill="#e5e7eb" stroke="#9ca3af"/>
+            <rect x="28" y="96" width="34" height="18" rx="4" fill="#e5e7eb" stroke="#9ca3af"/>
+            <ellipse cx="18" cy="38" rx="4" ry="12" fill="#9ca3af"/><ellipse cx="72" cy="38" rx="4" ry="12" fill="#9ca3af"/>
+            <ellipse cx="18" cy="112" rx="4" ry="12" fill="#9ca3af"/><ellipse cx="72" cy="112" rx="4" ry="12" fill="#9ca3af"/>
+          </svg>
+          <div style="font-size:11px;color:#374151;font-weight:700;">點此環車檢查</div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <button id="wo-save-intake" class="top-black-btn">✓ 暫存資料</button>
+        <button id="wo-next-order" class="top-black-btn">下一步：工單開立 →</button>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-stay]").forEach((b) => {
+      b.onclick = () => { v.stayType = b.getAttribute("data-stay"); v.isInShop = v.stayType === "在廠"; renderWoIntake(body, v); };
     });
-    $("btn-intake-next").addEventListener("click", () => {
-      v.mileage = Number($("intake-mileage").value) || v.mileage;
-      v.customerRequest = $("intake-req").value;
-      state.activeWoTab = "order";
-      renderWorkOrder($("sw-main"));
+    body.querySelectorAll("[data-ctag]").forEach((b) => {
+      b.onclick = () => {
+        const tg = b.getAttribute("data-ctag");
+        if (v.checkTags.includes(tg)) v.checkTags = v.checkTags.filter((x) => x !== tg);
+        else v.checkTags.push(tg);
+        v.hasFIR = v.checkTags.includes("FIR") || v.checkTags.includes("RR");
+        renderWoIntake(body, v);
+      };
+    });
+    body.querySelectorAll("[data-oil]").forEach((b) => {
+      b.onclick = () => { v.oilLevel = b.getAttribute("data-oil"); renderWoIntake(body, v); };
+    });
+    body.querySelectorAll("[data-note-cb]").forEach((cb) => {
+      cb.onchange = () => {
+        const lbl = cb.getAttribute("data-note-cb");
+        if (cb.checked && !v.notesChecked.includes(lbl)) v.notesChecked.push(lbl);
+        if (!cb.checked) v.notesChecked = v.notesChecked.filter((x) => x !== lbl);
+      };
+    });
+    $("wo-mileage").onchange = (e) => { v.mileage = Number(e.target.value) || v.mileage; };
+    $("wo-req").onchange = (e) => { v.customerRequest = e.target.value; };
+    $("wo-open-walkaround").onclick = () => { state.activeWoSub = "walkaround"; renderWorkOrder($("sw-main")); };
+    $("wo-save-intake").onclick = () => {
+      if (v.stage === "booked" || v.stage === "noshow") v.stage = "waiting";
+      showToast(`已暫存 ${v.plate} 入廠接待資料`);
+    };
+    $("wo-next-order").onclick = () => { state.activeWoTab = "order"; renderWorkOrder($("sw-main")); };
+  }
+
+  // ----- Sub-view: 環車檢查 (1:1 p-28.png) -----
+  function renderWoWalkaround(container, v) {
+    const pts = [
+      { id: "ft", x: 135, y: 18 }, { id: "fl", x: 74, y: 42 }, { id: "fr", x: 196, y: 42 },
+      { id: "hood", x: 135, y: 66 }, { id: "ml", x: 64, y: 148 }, { id: "mr", x: 206, y: 148 },
+      { id: "roof", x: 135, y: 155 }, { id: "rl", x: 64, y: 245 }, { id: "rr", x: 206, y: 245 },
+      { id: "bt", x: 135, y: 318 }
+    ];
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="wa-back">←</button>
+            <span class="sw-page-title">${esc(v.plate)}</span>
+            <span class="sw-page-sub">環車檢查</span>
+          </div>
+          <button id="wa-ok" class="top-black-btn">✓ 確定</button>
+        </div>
+        <div class="sw-page-body" style="display:grid;grid-template-columns:1fr 1fr;gap:18px;">
+          <div class="hist-card" style="display:flex;flex-direction:column;align-items:center;">
+            <label style="align-self:flex-end;font-size:13px;display:flex;align-items:center;gap:6px;margin-bottom:8px;">
+              <input id="wa-good" type="checkbox" ${state.walkaroundGood ? "checked" : ""} /> 車況良好
+            </label>
+            <div style="position:relative;width:270px;height:350px;">
+              <svg viewBox="0 0 270 350" width="270" height="350">
+                <rect x="70" y="25" width="130" height="296" rx="52" fill="#fafafa" stroke="#9ca3af" stroke-width="2"/>
+                <rect x="88" y="95" width="94" height="58" rx="12" fill="#e5e7eb" stroke="#9ca3af"/>
+                <rect x="92" y="232" width="86" height="44" rx="10" fill="#e5e7eb" stroke="#9ca3af"/>
+                <ellipse cx="64" cy="88" rx="9" ry="26" fill="#9ca3af"/><ellipse cx="206" cy="88" rx="9" ry="26" fill="#9ca3af"/>
+                <ellipse cx="64" cy="256" rx="9" ry="26" fill="#9ca3af"/><ellipse cx="206" cy="256" rx="9" ry="26" fill="#9ca3af"/>
+              </svg>
+              ${pts.map((p) => {
+                const on = !!state.walkaroundChecks[p.id];
+                return `<button data-wapt="${p.id}" style="position:absolute;left:${p.x - 11}px;top:${p.y - 11}px;width:22px;height:22px;border:1.5px solid ${on ? "#dc2626" : "#374151"};background:${on ? "#dc2626" : "#fff"};color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;border-radius:2px;">${on ? "✓" : ""}</button>`;
+              }).join("")}
+            </div>
+          </div>
+          <div class="hist-card">
+            <div style="font-weight:700;margin-bottom:10px;">入廠原有傷痕拍照紀錄（非強制，避免交車爭議）</div>
+            <div style="height:220px;background:#f3f4f6;border:1px solid #d1d5db;display:flex;align-items:center;justify-content:center;color:#6b7280;margin-bottom:12px;">
+              右前保桿細微擦傷（示意照片預覽）
+            </div>
+            <div style="display:flex;gap:10px;">
+              <div style="width:90px;height:70px;background:#e5e7eb;display:flex;align-items:center;justify-content:center;font-size:11px;">照片 1</div>
+              <div style="width:90px;height:70px;background:#e5e7eb;display:flex;align-items:center;justify-content:center;font-size:11px;">照片 2</div>
+              <button id="wa-cam" style="width:90px;height:70px;border:1px solid #9ca3af;background:#fff;font-size:12px;font-weight:700;">＋ 拍照</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    $("wa-back").onclick = () => { state.activeWoSub = null; renderWorkOrder(container); };
+    $("wa-ok").onclick = () => { state.activeWoSub = null; showToast("環車檢查已儲存並回傳系統"); renderWorkOrder(container); };
+    $("wa-cam").onclick = () => showToast("已模擬新增一張環車傷痕照片");
+    $("wa-good").onchange = (e) => {
+      state.walkaroundGood = e.target.checked;
+      if (state.walkaroundGood) state.walkaroundChecks = {};
+      renderWoWalkaround(container, v);
+    };
+    container.querySelectorAll("[data-wapt]").forEach((b) => {
+      b.onclick = () => {
+        const id = b.getAttribute("data-wapt");
+        state.walkaroundChecks[id] = !state.walkaroundChecks[id];
+        state.walkaroundGood = false;
+        renderWoWalkaround(container, v);
+      };
     });
   }
 
-  // ② 工單開立 (Explicit internal banner + shortcuts + live total + 專員內部小抄)
+  // ----- Tab 2: 工單開立 (1:1 p-29, p-30, p-31) -----
   function renderWoOrder(body, v) {
-    const sa = getActiveSa();
-    const profile = getProfile(sa.personality);
-    const total = v.workItems.reduce((s, it) => s + it.qty * it.price, 0);
+    const total = v.workItems.reduce((s, i) => s + Number(i.price || 0), 0);
+    const likes = DATA.CATALOG_ITEMS.slice(0, 3);
 
-    body.innerHTML =
-      '<div class="internal-banner internal-only" style="border-radius:8px;margin-bottom:12px;">' +
-        "<span>🔒 僅專員內部可見・不展示給顧客（點上方「③ 費用說明」再轉向給車主看）</span>" +
-        '<span>同步風格：' + profile.name + "</span>" +
-      "</div>" +
-      '<div class="wo-grid-2">' +
-        '<div class="card-box">' +
-          '<div class="shortcut-bar">' +
-            '<button class="shortcut-btn" id="btn-sc-auto">自動推薦（帶出定保週期）</button>' +
-            '<button class="shortcut-btn blue" id="btn-sc-chem">已達週期化學品／6 類</button>' +
-            '<button class="shortcut-btn" id="btn-sc-safety">安全健診（$0）</button>' +
-            '<button class="shortcut-btn" id="btn-sc-ac">冷氣健診（$0）</button>' +
-          "</div>" +
-          "<h4>本次工單作業明細</h4>" +
-          '<div class="sw-table-wrap">' +
-            '<table class="sw-table">' +
-              "<thead><tr><th>品號</th><th>項目名稱</th><th>類別</th><th>數量</th><th>小計</th><th>移除</th></tr></thead>" +
-              "<tbody>" +
-                v.workItems.map((it, idx) =>
-                  "<tr>" +
-                    "<td>" + it.code + "</td>" +
-                    '<td class="left"><strong>' + it.name + "</strong></td>" +
-                    "<td>" + it.cat + "</td>" +
-                    "<td>" + it.qty + "</td>" +
-                    "<td><strong>" + fmtMoney(it.qty * it.price) + "</strong></td>" +
-                    '<td><button class="sw-btn-outline" data-del-item="' + idx + '" style="min-height:30px;padding:0 8px;">✕</button></td>' +
-                  "</tr>"
-                ).join("") +
-              "</tbody>" +
-            "</table>" +
-          "</div>" +
-          '<div class="total-bar-black"><span>工單金額合計</span><span>' + fmtMoney(total) + "</span></div>" +
-          '<div style="margin-top:12px;">' +
-            '<div style="font-size:12.5px;font-weight:800;margin-bottom:8px;color:#374151;">您可能喜歡…（商品型錄一鍵加入）</div>' +
-            '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">' +
-              DATA.CATALOG_ITEMS.slice(0, 3).map((c) =>
-                '<div style="border:1px solid #E5E7EB;border-radius:8px;padding:10px;background:#F9FAFB;display:flex;flex-direction:column;justify-content:space-between;gap:6px;">' +
-                  '<div style="font-weight:800;font-size:12.5px;">' + c.name + "</div>" +
-                  '<div style="font-size:12px;color:#6B7280;">' + fmtMoney(c.price) + "</div>" +
-                  '<button class="sw-btn-outline" data-add-cat="' + c.code + '" style="min-height:34px;font-size:12px;">🛒 加入工單</button>' +
-                "</div>"
-              ).join("") +
-            "</div>" +
-          "</div>" +
-        "</div>" +
+    body.innerHTML = `
+      <div class="wo-card">
+        <div class="wo-reminder-row">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="wo-points-pill">使用人點數：320</span>
+            <div class="psd-input-wrap" style="padding:4px 8px;width:170px;">
+              ${ico("search", 13)}<input type="text" placeholder="請輸入手機號碼" value="${esc(v.phone)}" />
+            </div>
+            <button id="wo-pts-btn" class="top-black-btn" style="padding:6px 10px;">和泰POINTS查詢</button>
+            <span style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:#15803d;font-weight:700;border:1px solid #16a34a;padding:3px 7px;border-radius:3px;">Hotai Pay 已綁定中信卡</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="wo-remind-pill">知心老友享特定零件85折</span>
+            <span class="wo-remind-pill">定保週期提醒</span>
+          </div>
+        </div>
+      </div>
 
-        // Right: 專員內部小抄
-        '<div class="cheat-card internal-only">' +
-          '<span class="cheat-tag">★ 專員內部小抄｜' + profile.name + "</span>" +
-          '<h4 style="margin:0 0 8px;">白話類比話術（對應本車機會）</h4>' +
-          '<div style="font-size:13px;line-height:1.6;margin-bottom:10px;"><strong>🛞 輪胎說法：</strong>' + profile.cheatAnalogies.tire + "</div>" +
-          '<div style="font-size:13px;line-height:1.6;margin-bottom:10px;"><strong>🔋 電瓶說法：</strong>' + profile.cheatAnalogies.battery + "</div>" +
-          '<div style="font-size:13px;line-height:1.6;margin-bottom:12px;"><strong>🧪 化學品說法：</strong>' + profile.cheatAnalogies.chem + "</div>" +
-          '<button class="sw-btn-emerald" id="btn-order-to-cost" style="width:100%;">前往 ③ 費用說明（給車主看視覺圖）→</button>' +
-        "</div>" +
-      "</div>";
+      <div class="wo-shortcut-bar">
+        <span style="font-weight:700;font-size:13.5px;">本次作業</span>
+        <div class="wo-sc-btns">
+          <button class="wo-sc-btn" data-sc="script">商品說明</button>
+          <button class="wo-sc-btn" data-sc="auto">自動推薦</button>
+          <button class="wo-sc-btn" data-sc="edit">推薦修改</button>
+          <button class="wo-sc-btn" data-sc="safety">安全健診</button>
+          <button class="wo-sc-btn" data-sc="ac">冷氣健診</button>
+          <button class="wo-sc-btn" data-sc="other">其他</button>
+          <button class="wo-sc-btn is-blue" data-sc="periodic">週期性零件</button>
+        </div>
+      </div>
+
+      <div>
+        ${v.workItems.map((it, idx) => `
+          <div class="wo-line-card">
+            ${it.noStock ? `<span class="wo-nostock-badge">無庫存</span>` : ""}
+            <div style="text-align:center;font-weight:700;color:#6b7280;"><span class="wo-line-sub">商品別</span>${esc(it.cat || "A")}</div>
+            <div><span class="wo-line-sub">${esc(it.code)}</span><strong>${esc(it.name)}</strong></div>
+            <div><span class="wo-line-sub">整備</span><select style="border:none;background:transparent;font-size:12.5px;"><option>有費</option><option>免費</option></select></div>
+            <div><span class="wo-line-sub">數量</span>${it.qty || 1}</div>
+            <div><span class="wo-line-sub">折數</span>1</div>
+            <div><span class="wo-line-sub">單價</span>${fmtMoney(it.price)}</div>
+            <div><span class="wo-line-sub">工資</span>${it.cat === "工資" ? fmtMoney(it.price) : ""}</div>
+            <div><span class="wo-line-sub">零件</span>${it.cat !== "工資" ? fmtMoney(it.price) : ""}</div>
+            <button style="border:none;background:none;color:#6b7280;" data-del-item="${idx}" title="刪除項目">${ico("trash", 15)}</button>
+          </div>
+        `).join("")}
+      </div>
+
+      <div style="margin-top:14px;">
+        <div style="font-size:12.5px;font-weight:700;color:#374151;">您可能喜歡...</div>
+        <div class="wo-like-grid">
+          ${likes.map((lk) => `
+            <div class="wo-like-card">
+              <div class="wo-toyota-mark">TOYOTA</div>
+              <div style="flex:1;">
+                <div style="font-weight:700;font-size:13px;margin-bottom:4px;">${esc(lk.name)}</div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;color:#4b5563;"><span>零件售價</span><strong>${fmtMoney(lk.partPrice)}</strong></div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;color:#4b5563;margin-bottom:8px;"><span>工資</span><strong>${lk.laborPrice ? fmtMoney(lk.laborPrice) : "-"}</strong></div>
+                <button class="wo-sc-btn is-outline" style="width:100%;padding:5px;" data-add-like="${lk.code}">＋ 加入</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="wo-total-black-bar">
+        <span>^</span>
+        <span>金額合計　$ ${fmtMoney(total)}</span>
+      </div>
+      <div class="wo-card" style="display:grid;grid-template-columns:repeat(3,1fr) auto;gap:14px;align-items:end;margin-top:0;">
+        <div class="sra-field"><label>工資折數</label><input type="text" value="1" /></div>
+        <div class="sra-field"><label>零件折數</label><input type="text" value="1" /></div>
+        <div class="sra-field"><label>油料折數</label><input type="text" value="1" /></div>
+        <button id="wo-order-save" class="top-black-btn">✓ 暫存資料</button>
+      </div>
+    `;
 
     function addItemOnce(item) {
       if (v.workItems.some((x) => x.code === item.code)) {
-        showToast("工單內已有「" + item.name + "」（避免重複索引鍵）");
+        showToast(`「${item.name}」已在工單中`);
         return;
       }
-      v.workItems.push({ id: "w-" + Date.now(), code: item.code, name: item.name, cat: item.cat, qty: 1, price: item.price });
-      showToast("已加入工單：" + item.name);
+      v.workItems.push({ code: item.code, name: item.name, cat: item.cat || "A", qty: 1, price: item.price });
+      showToast(`已加入：${item.name}`);
       renderWoOrder(body, v);
     }
 
-    $("btn-sc-auto").addEventListener("click", () => addItemOnce(DATA.CATALOG_ITEMS[5]));
-    $("btn-sc-chem").addEventListener("click", () => addItemOnce(DATA.CATALOG_ITEMS[1]));
-    $("btn-sc-safety").addEventListener("click", () => addItemOnce({ code: "CHK-SAFE", name: "20 項行車安全健診", cat: "一般／其他", price: 0 }));
-    $("btn-sc-ac").addEventListener("click", () => addItemOnce({ code: "CHK-AC", name: "冷氣系統免費健診", cat: "一般／其他", price: 0 }));
-    body.querySelectorAll("[data-add-cat]").forEach((b) => b.addEventListener("click", () => {
-      const c = DATA.CATALOG_ITEMS.find((x) => x.code === b.getAttribute("data-add-cat"));
-      if (c) addItemOnce(c);
-    }));
-    body.querySelectorAll("[data-del-item]").forEach((b) => b.addEventListener("click", () => {
-      v.workItems.splice(Number(b.getAttribute("data-del-item")), 1);
-      renderWoOrder(body, v);
-    }));
-    const nextBtn = $("btn-order-to-cost");
-    if (nextBtn) nextBtn.addEventListener("click", () => { state.activeWoTab = "cost"; renderWorkOrder($("sw-main")); });
+    $("wo-pts-btn").onclick = () => showToast("已查詢使用人和泰 POINTS：目前可用 320 點");
+    $("wo-order-save").onclick = () => showToast(`已暫存 ${v.plate} 工單內容`);
+    body.querySelectorAll("[data-del-item]").forEach((b) => {
+      b.onclick = () => { v.workItems.splice(Number(b.getAttribute("data-del-item")), 1); renderWoOrder(body, v); };
+    });
+    body.querySelectorAll("[data-add-like]").forEach((b) => {
+      b.onclick = () => {
+        const it = DATA.CATALOG_ITEMS.find((x) => x.code === b.getAttribute("data-add-like"));
+        if (it) addItemOnce(it);
+      };
+    });
+    body.querySelectorAll("[data-sc]").forEach((b) => {
+      b.onclick = () => {
+        const sc = b.getAttribute("data-sc");
+        if (sc === "script") { state.activeNav = "knowledge"; render(); }
+        else if (sc === "auto") addItemOnce({ code: "AUTO-01", name: "定保週期自動推薦：煞車油更換", cat: "N", price: 1120 });
+        else if (sc === "safety") addItemOnce({ code: "HTE031", name: "免費安全健診", cat: "工資", price: 0 });
+        else if (sc === "ac") addItemOnce({ code: "HTT117", name: "冷氣健診", cat: "工資", price: 0 });
+        else if (sc === "other") addItemOnce({ code: "12099", name: "其他檢查作業 (12099)", cat: "工資", price: 0 });
+        else if (sc === "periodic") { state.historyPlate = v.plate; state.activeNav = "history"; render(); }
+        else showToast("已開啟推薦套餐修改模式");
+      };
+    });
   }
 
-  // Visual Comparison Diagrams (Tire Tread / Battery CCA / Brake Pad)
+  // ----- Sub-view: 服務項目 (1:1 p-33.png) -----
+  function renderWoServices(container, v) {
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="srv-back">←</button>
+            <span class="sw-page-title">${esc(v.plate)}</span>
+            <span class="sw-page-sub">服務項目</span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="top-black-btn">套餐類別</button>
+            <button class="top-black-btn">服務項目種類</button>
+          </div>
+        </div>
+        <div class="sw-page-body" style="display:grid;grid-template-columns:230px 1fr;gap:14px;">
+          <div class="hist-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+              <button id="srv-import" class="top-black-btn">匯入</button>
+              <button id="srv-clear" style="border:none;background:none;color:#6b7280;font-size:12.5px;">清除</button>
+            </div>
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:8px;">待匯入 <span style="background:#dc2626;color:#fff;border-radius:99px;padding:1px 7px;font-size:11px;">${state.serviceCart.length}</span></div>
+            ${state.serviceCart.map((c) => `<div style="padding:7px 0;border-bottom:1px solid #f0f0f0;font-size:12.5px;">${esc(c.name)}</div>`).join("") || `<div style="font-size:12px;color:#9ca3af;">尚未勾選項目</div>`}
+          </div>
+          <div class="hist-card" style="padding:0;">
+            <table class="sra-table">
+              <thead><tr><th style="width:60px;">加入</th><th style="width:100px;">套餐編號</th><th style="text-align:left;">套餐名稱</th><th style="width:100px;">金額</th></tr></thead>
+              <tbody>
+                ${DATA.SERVICE_PACKAGES.map((pkg) => {
+                  const checked = state.serviceCart.some((c) => c.code === pkg.code);
+                  return `
+                    <tr style="background:${checked ? "#eef6ff" : "#fff"};">
+                      <td><input type="checkbox" data-pkg="${pkg.code}" ${checked ? "checked" : ""} /></td>
+                      <td>${esc(pkg.code)}</td>
+                      <td style="text-align:left;font-weight:600;">${esc(pkg.name)}</td>
+                      <td><strong>${fmtMoney(pkg.price)}</strong></td>
+                    </tr>
+                    ${checked ? `
+                      <tr>
+                        <td colspan="4" style="background:#f3f4f6;text-align:left;padding:10px 28px;font-size:12px;">
+                          ${pkg.parts.map((pt) => `<div style="display:flex;justify-content:space-between;padding:2px 0;"><span>[${pt.cat}] ${pt.partNo}　${pt.name}</span><span>庫存：${pt.stock}</span></div>`).join("")}
+                          <div style="display:flex;justify-content:space-between;padding-top:4px;border-top:1px solid #d1d5db;margin-top:4px;">
+                            <span>工作代碼：${pkg.labor.code}　${pkg.labor.desc}</span><span>工時：${pkg.labor.hrs}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ` : ""}
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    $("srv-back").onclick = () => { state.activeWoSub = null; renderWorkOrder(container); };
+    $("srv-clear").onclick = () => { state.serviceCart = []; renderWoServices(container, v); };
+    $("srv-import").onclick = () => {
+      state.serviceCart.forEach((c) => {
+        if (!v.workItems.some((x) => x.code === c.code)) {
+          v.workItems.push({ code: c.code, name: c.name, cat: "A", qty: 1, price: c.price });
+        }
+      });
+      const cnt = state.serviceCart.length;
+      state.serviceCart = [];
+      state.activeWoSub = null;
+      state.activeWoTab = "order";
+      showToast(`已匯入 ${cnt} 項服務項目至工單`);
+      renderWorkOrder(container);
+    };
+    container.querySelectorAll("[data-pkg]").forEach((cb) => {
+      cb.onchange = () => {
+        const code = cb.getAttribute("data-pkg");
+        const pkg = DATA.SERVICE_PACKAGES.find((p) => p.code === code);
+        if (cb.checked) state.serviceCart.push(pkg);
+        else state.serviceCart = state.serviceCart.filter((x) => x.code !== code);
+        renderWoServices(container, v);
+      };
+    });
+  }
+
+  // ----- Sub-view: 商品型錄 (1:1 p-35.png) -----
+  function renderWoCatalog(container, v) {
+    container.innerHTML = `
+      <div class="sw-page">
+        <div class="sw-page-head">
+          <div class="sw-page-head-left">
+            <button class="sw-back-btn" id="cat-back">←</button>
+            <span class="sw-page-title">${esc(v.plate)}</span>
+            <span class="sw-page-sub">商品型錄</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button id="cat-export" class="top-black-btn">匯出到工單（${state.catalogCart.length}）</button>
+          </div>
+        </div>
+        <div class="sw-page-body" style="display:grid;grid-template-columns:1fr 200px;gap:14px;">
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;">
+            ${DATA.CATALOG_ITEMS.map((it) => {
+              const inCart = state.catalogCart.some((c) => c.code === it.code);
+              return `
+                <div class="hist-card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between;">
+                  <div>
+                    <div style="font-size:11px;color:#9ca3af;">${esc(it.code)}</div>
+                    <div style="font-weight:700;font-size:13.5px;margin:2px 0 8px;">${esc(it.name)}</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                      <span style="font-size:11.5px;color:#6b7280;">套餐售價</span>
+                      <strong style="font-size:16px;">${fmtMoney(it.price)}</strong>
+                    </div>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                    <button class="wo-sc-btn is-outline" data-cat-info="${it.code}">內容</button>
+                    <button class="wo-sc-btn ${inCart ? "" : "is-outline"}" data-cat-add="${it.code}">${inCart ? "已加入" : "加入"}</button>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+          <div class="hist-card" style="margin:0;">
+            <div style="font-weight:700;font-size:13px;margin-bottom:8px;">篩選類別</div>
+            ${["引擎室", "TPMS", "車身", "車美仕"].map((c) => `
+              <label style="display:flex;align-items:center;gap:6px;padding:5px 0;font-size:12.5px;"><input type="checkbox" checked /> ${c}</label>
+            `).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+    $("cat-back").onclick = () => { state.activeWoSub = null; renderWorkOrder(container); };
+    $("cat-export").onclick = () => {
+      state.catalogCart.forEach((c) => {
+        if (!v.workItems.some((x) => x.code === c.code)) v.workItems.push({ code: c.code, name: c.name, cat: "A", qty: 1, price: c.price });
+      });
+      const n = state.catalogCart.length;
+      state.catalogCart = [];
+      state.activeWoSub = null;
+      state.activeWoTab = "order";
+      showToast(`已匯出 ${n} 項商品到工單`);
+      renderWorkOrder(container);
+    };
+    container.querySelectorAll("[data-cat-info]").forEach((b) => {
+      b.onclick = () => {
+        const it = DATA.CATALOG_ITEMS.find((x) => x.code === b.getAttribute("data-cat-info"));
+        if (it) showToast(`${it.name}：${it.desc}`);
+      };
+    });
+    container.querySelectorAll("[data-cat-add]").forEach((b) => {
+      b.onclick = () => {
+        const it = DATA.CATALOG_ITEMS.find((x) => x.code === b.getAttribute("data-cat-add"));
+        if (!it) return;
+        if (state.catalogCart.some((c) => c.code === it.code)) state.catalogCart = state.catalogCart.filter((c) => c.code !== it.code);
+        else state.catalogCart.push(it);
+        renderWoCatalog(container, v);
+      };
+    });
+  }
+
+  // ===== Visual Comparison SVGs (Preserved Verbatim) =====
   function renderVisualDiagramSvg(type) {
     if (type === "tire") {
       return (
@@ -1293,420 +2018,531 @@
   }
 
   // ③ 費用說明 (Interactive 7-Zone Transparent Vehicle Cutaway + Clean Customer Quote)
+
+  // ----- Tab 3: 費用說明 (1:1 p-36.png + 專員小抄／給客人看) -----
   function renderWoCost(body, v) {
-    const zInfo = DATA.ZONE_DETAILS[state.activeZone] || DATA.ZONE_DETAILS.tire;
-    const total = v.workItems.reduce((s, it) => s + it.qty * it.price, 0);
+    const z = DATA.ZONE_DETAILS[state.selectedZone] || DATA.ZONE_DETAILS.tire;
+    const sa = getActiveSa();
+    const profile = getProfile(sa.personality);
+    const total = v.workItems.reduce((s, i) => s + Number(i.price || 0), 0);
 
-    body.innerHTML =
-      '<div class="wo-grid-2">' +
-        '<div class="zone-stage">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-            '<h4 style="margin:0;">點擊車輛分區出示檢查項目與視覺對照圖</h4>' +
-            '<span style="font-size:12px;color:#6B7280;">建議點「輪胎」「引擎室」「底盤和車身」試看！</span>' +
-          "</div>" +
-          '<div class="zone-row-top">' +
-            zoneBtn("engine", "引擎室", "9項目", true) +
-            zoneBtn("cabin", "駕駛室", "9項目", false) +
-            zoneBtn("trunk", "車廂", "3項目", false) +
-            zoneBtn("chassis", "底盤和車身", "6項目", true) +
-          "</div>" +
-          '<div class="car-svg-wrap">' +
-            '<svg viewBox="0 0 520 185" width="100%" style="max-width:480px;height:165px;">' +
-              // Stylized transparent cutaway car silhouette
-              '<ellipse cx="260" cy="158" rx="215" ry="14" fill="#CBD5E1" opacity="0.55"/>' +
-              '<path d="M55 128 C58 98 85 84 135 80 L195 45 C235 38 305 38 355 52 L420 82 C455 86 472 102 472 128 L462 142 L64 142 Z" fill="rgba(15,43,38,0.08)" stroke="#1F2937" stroke-width="2.5"/>' +
-              '<path d="M180 82 L210 53 L332 53 L382 82 Z" fill="rgba(255,255,255,0.75)" stroke="#64748B" stroke-width="1.5"/>' +
-              // Interactive clickable hotspots on car
-              '<g style="cursor:pointer" data-zone="engine"><rect x="78" y="92" width="68" height="34" rx="6" fill="' + (state.activeZone === "engine" ? "#DC2626" : "#F59E0B") + '" opacity="0.85"/><text x="112" y="113" text-anchor="middle" font-size="11.5" font-weight="800" fill="#fff">引擎室</text></g>' +
-              '<g style="cursor:pointer" data-zone="cabin"><rect x="215" y="58" width="90" height="24" rx="5" fill="' + (state.activeZone === "cabin" ? "#0F2B26" : "#64748B") + '" opacity="0.8"/><text x="260" y="74" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">駕駛室</text></g>' +
-              '<g style="cursor:pointer" data-zone="chassis"><rect x="195" y="112" width="130" height="22" rx="5" fill="' + (state.activeZone === "chassis" ? "#D97706" : "#475569") + '" opacity="0.85"/><text x="260" y="127" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">底盤與煞車</text></g>' +
-              // Front & Rear Tires (clickable)
-              '<g style="cursor:pointer" data-zone="tire"><circle cx="132" cy="140" r="28" fill="#111827" stroke="' + (state.activeZone === "tire" ? "#DC2626" : "#9CA3AF") + '" stroke-width="4"/><circle cx="132" cy="140" r="13" fill="#E5E7EB"/></g>' +
-              '<g style="cursor:pointer" data-zone="tire"><circle cx="388" cy="140" r="28" fill="#111827" stroke="' + (state.activeZone === "tire" ? "#DC2626" : "#9CA3AF") + '" stroke-width="4"/><circle cx="388" cy="140" r="13" fill="#E5E7EB"/><text x="388" y="104" text-anchor="middle" font-size="11.5" font-weight="800" fill="#DC2626">▼ 後輪 2.2mm</text></g>' +
-            "</svg>" +
-          "</div>" +
-          '<div class="zone-row-bot">' +
-            zoneBtn("light", "燈光", "8項目", false) +
-            zoneBtn("tire", "輪胎", "4項目", true) +
-            zoneBtn("other", "其他", "0項目", false) +
-          "</div>" +
-          renderVisualDiagramSvg(zInfo.visualType) +
-          '<div style="margin-top:10px;padding:10px 12px;background:#F9FAFB;border-radius:8px;border:1px solid #E5E7EB;">' +
-            '<div style="font-weight:800;font-size:13px;margin-bottom:6px;">' + zInfo.title + " 檢查項目：</div>" +
-            '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
-              zInfo.items.map((x) => '<span style="background:#fff;border:1px solid #D1D5DB;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;">✓ ' + x + "</span>").join("") +
-            "</div>" +
-          "</div>" +
-        "</div>" +
+    const zCard = (key, iconName) => {
+      const info = DATA.ZONE_DETAILS[key];
+      return `
+        <button class="cost-zone-card ${state.selectedZone === key ? "active" : ""}" data-zkey="${key}">
+          ${ico(iconName, 26)}
+          <div>
+            <div class="cost-zone-title">${info.title}</div>
+            <div class="cost-zone-cnt">${info.count}</div>
+          </div>
+        </button>
+      `;
+    };
 
-        // Right: Clean Customer Quote
-        '<div class="card-box">' +
-          '<h3 style="margin-bottom:10px;">本次作業費用明細（透明報價）</h3>' +
-          '<div class="sw-table-wrap">' +
-            '<table class="sw-table">' +
-              "<thead><tr><th>作業與零件項目</th><th>數量</th><th>金額</th></tr></thead>" +
-              "<tbody>" +
-                v.workItems.map((it) => '<tr><td class="left">' + it.name + "</td><td>" + it.qty + "</td><td><strong>" + fmtMoney(it.qty * it.price) + "</strong></td></tr>").join("") +
-              "</tbody>" +
-            "</table>" +
-          "</div>" +
-          '<div class="total-bar-black"><span>本次預估總金額</span><span>' + fmtMoney(total) + "</span></div>" +
-          '<p style="font-size:12px;color:#6B7280;margin:10px 0 14px;">* 定保檢查項目遵循原廠車主手冊制定，實際追加項目將於施工前先向您確認報價。</p>' +
-          '<button class="sw-btn-emerald" id="btn-cost-to-confirm" style="width:100%;">確認費用，前往 ④ 工單確認簽名 →</button>' +
-        "</div>" +
-      "</div>";
+    const analogyKey = z.visualType === "tire" ? "tire" : z.visualType === "battery" ? "battery" : z.visualType === "brake" ? "brake" : "chem";
 
-    body.querySelectorAll("[data-zone]").forEach((el) => el.addEventListener("click", () => {
-      state.activeZone = el.getAttribute("data-zone");
-      renderWoCost(body, v);
-    }));
-    $("btn-cost-to-confirm").addEventListener("click", () => {
-      state.activeWoTab = "confirm";
-      renderWorkOrder($("sw-main"));
+    body.innerHTML = `
+      <div class="wo-card" style="padding:14px;">
+        <div class="cost-zones-top">
+          ${zCard("engine", "engine")}
+          ${zCard("cabin", "seat")}
+          ${zCard("trunk", "trunk")}
+          ${zCard("chassis", "chassis")}
+        </div>
+
+        <div class="cost-car-stage">
+          <svg class="cost-car-lines" viewBox="0 0 1000 320" preserveAspectRatio="none" aria-hidden="true">
+            <polyline points="125,0 340,125" />
+            <polyline points="375,0 490,90" />
+            <polyline points="625,0 625,35" />
+            <polyline points="875,0 875,66 690,185" />
+            <polyline points="125,320 125,278 300,160" />
+            <polyline points="375,320 502,263" />
+          </svg>
+          <img class="cost-car-img" src="assets/car-cutaway.png" alt="車輛透視圖" />
+          <div class="cost-footnote">*定保檢查項目遵循原廠車主手冊制定，不得自行刪減。</div>
+        </div>
+
+        <div class="cost-zones-bot">
+          ${zCard("light", "light")}
+          ${zCard("tire", "tire")}
+          <div></div>
+          ${zCard("other", "other")}
+        </div>
+      </div>
+
+      <!-- Selected Zone Inspection Items + Visual Diagram & 專員小抄 -->
+      <div class="wo-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong>${esc(z.title)}檢查項目（${esc(z.count)}）</strong>
+          <button id="cost-clean-btn" class="wo-sc-btn is-outline">${state.customerCleanMode ? "返回專員畫面" : "切換給客人看（遮內部詞）"}</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+          ${z.items.map((it) => `<span class="wo-remind-pill">${esc(it)}</span>`).join("")}
+        </div>
+        ${z.visualType !== "none" ? `<div style="margin-top:8px;">${renderVisualDiagramSvg(z.visualType)}</div>` : ""}
+        ${!state.customerCleanMode ? `
+          <div class="cheat-box" style="margin-top:10px;">
+            <div class="cheat-head">★ 專員小抄（${esc(profile.name)}｜給客人看時自動隱藏）</div>
+            <div class="cheat-txt">${esc(profile.cheatAnalogies[analogyKey] || profile.cheatAnalogies.tire)}</div>
+          </div>
+        ` : ""}
+      </div>
+
+      <!-- 本次作業 + 修改 button (1:1 p-36 bottom) -->
+      <div class="wo-shortcut-bar">
+        <span style="font-weight:700;font-size:13.5px;">本次作業</span>
+        <button id="cost-edit-btn" class="top-black-btn">修改</button>
+      </div>
+      ${v.workItems.map((it) => `
+        <div class="wo-line-card" style="grid-template-columns:88px 1fr 78px 56px 52px 68px 68px 68px;">
+          ${it.noStock ? `<span class="wo-nostock-badge">無庫存</span>` : ""}
+          <div style="text-align:center;color:#6b7280;"><span class="wo-line-sub">商品別</span>${esc(it.cat || "A")}</div>
+          <div><span class="wo-line-sub">${esc(it.code)}</span><strong>${esc(it.name)}</strong></div>
+          <div><span class="wo-line-sub">整備</span>有費</div>
+          <div><span class="wo-line-sub">數量</span>${it.qty || 1}</div>
+          <div><span class="wo-line-sub">折數</span>1</div>
+          <div><span class="wo-line-sub">單價</span>${fmtMoney(it.price)}</div>
+          <div><span class="wo-line-sub">工資</span>${it.cat === "工資" ? fmtMoney(it.price) : ""}</div>
+          <div><span class="wo-line-sub">零件</span>${it.cat !== "工資" ? fmtMoney(it.price) : ""}</div>
+        </div>
+      `).join("")}
+      <div class="wo-total-black-bar">
+        <span>^</span><span>金額合計　$ ${fmtMoney(total)}</span>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-zkey]").forEach((b) => {
+      b.onclick = () => { state.selectedZone = b.getAttribute("data-zkey"); renderWoCost(body, v); };
     });
+    $("cost-clean-btn").onclick = () => { state.customerCleanMode = !state.customerCleanMode; render(); };
+    $("cost-edit-btn").onclick = () => { state.activeWoTab = "order"; renderWorkOrder($("sw-main")); };
   }
 
-  function zoneBtn(key, title, cnt, hasAlert) {
-    return (
-      '<button class="zone-btn' + (state.activeZone === key ? " active" : "") + (hasAlert ? " has-alert" : "") + '" data-zone="' + key + '">' +
-        "<span>" + title + (hasAlert ? " ●" : "") + "</span>" +
-        '<span class="z-cnt">' + cnt + "</span>" +
-      "</button>"
-    );
-  }
-
-  // ④ 工單確認 (Working HTML5 Signature Pad + Dispatches to Yellow 保修)
+  // ----- Tab 4: 工單確認 (1:1 p-37.png + Bay Schedule + Signature Canvas) -----
   function renderWoConfirm(body, v) {
-    const total = v.workItems.reduce((s, it) => s + it.qty * it.price, 0);
+    const clk = formatClock();
+    body.innerHTML = `
+      <div class="wo-card">
+        <div style="font-size:13px;padding-bottom:10px;border-bottom:1px solid #e5e7eb;margin-bottom:12px;">
+          <strong>基本資料</strong>　<span style="color:#4b5563;">${esc(v.serviceType)}　${v.isInShop ? "在廠候車" : "離廠"}　預交時間：${clk.isoDate} ${esc(v.etaTime)}</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:14px;">
+          <div class="sra-field"><label>實際入廠時間</label><input type="text" value="${clk.isoDate} ${clk.time}" readonly /></div>
+          <div class="sra-field"><label>預交日期</label><input type="text" value="${clk.isoDate}" /></div>
+          <div class="sra-field"><label>預交時間</label><input id="wo-eta-input" type="time" value="${esc(v.etaTime)}" /></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:16px;align-items:end;">
+          <div class="sra-field"><label>歸戶手機</label><select><option>${esc(v.phone)}（使用人）</option><option>請選擇</option></select></div>
+          <div class="sra-field"><label>特別服務活動</label><input type="text" placeholder="無" /></div>
+          <div class="sra-field"><label>RR/FIR/檢診</label><input type="text" value="${esc(v.checkTags.join(" / "))}" /></div>
+          <div class="wo-seg-group">
+            ${["在廠", "離場", "取送"].map((st) => `<button class="wo-seg-btn ${v.stayType === st ? "active" : ""}" data-cstay="${st}">${st}</button>`).join("")}
+          </div>
+        </div>
+      </div>
 
-    body.innerHTML =
-      '<div class="wo-grid-2">' +
-        '<div class="card-box">' +
-          "<h3>工單確認與派工設定</h3>" +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
-            '<div><label style="font-size:12px;color:#6B7280;display:block;margin-bottom:4px;">預交日期</label><input type="text" value="2026-12-29" readonly style="width:100%;height:38px;padding:0 10px;border:1px solid #D1D5DB;border-radius:6px;background:#F9FAFB;"/></div>' +
-            '<div><label style="font-size:12px;color:#6B7280;display:block;margin-bottom:4px;">預交時間</label><input id="confirm-eta" type="text" value="' + v.etaTime + '" style="width:100%;height:38px;padding:0 10px;border:1px solid #D1D5DB;border-radius:6px;font-weight:700;"/></div>' +
-          "</div>" +
-          '<div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:13px;">' +
-            "<div><strong>車號：</strong>" + v.plate + "｜<strong>車主：</strong>" + v.ownerName + "</div>" +
-            '<div style="margin-top:4px;"><strong>本次確認項目：</strong>' + v.workItems.length + " 項｜<strong>預估金額：</strong>" + fmtMoney(total) + "</div>" +
-          "</div>" +
-          '<div style="font-size:13px;font-weight:800;margin-bottom:6px;">顧客確認簽名區（支援手指觸控或滑鼠直接簽名）</div>' +
-          '<div class="sig-canvas-wrap"><canvas id="sig-canvas" width="520" height="170"></canvas></div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:10px;">' +
-            '<button class="sw-btn-outline" id="btn-sig-clear">清除簽名</button>' +
-            '<button class="sw-btn-danger" id="btn-sig-submit" style="min-height:44px;padding:0 20px;">✎ 顧客簽名確認並派工</button>' +
-          "</div>" +
-        "</div>" +
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <button id="wo-send-voucher" class="top-black-btn">發送取車憑證</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          ${v.signed ? `<span style="font-size:12.5px;color:#15803d;font-weight:700;">✓ 顧客已簽名</span>` : ""}
+          <button id="wo-open-sign" class="wo-red-btn">${ico("pen", 13)} 顧客簽名</button>
+          <button id="wo-confirm-save" class="top-black-btn">✓ 儲存</button>
+        </div>
+      </div>
 
-        // Mini Bay Schedule Preview (1:1 p-37.png)
-        '<div class="card-box">' +
-          "<h3>廠內車位排程預覽</h3>" +
-          '<div style="font-size:12.5px;color:#6B7280;margin-bottom:10px;">確認簽名後會同步發送取車憑證至車主 My Toyota APP，並於看板轉為黃色「保修中」。</div>' +
-          '<div class="sw-table-wrap">' +
-            '<table class="sw-table">' +
-              "<thead><tr><th>技師／車位</th><th>14:00</th><th>15:00</th><th>16:00</th></tr></thead>" +
-              "<tbody>" +
-                '<tr><td><strong>車位 1｜技師廖世傑</strong></td><td colspan="2" style="background:#DBEAFE;color:#1D4ED8;font-weight:800;">' + v.plate + '（排定）</td><td>空檔</td></tr>' +
-                '<tr><td><strong>車位 2｜技師張俊傑</strong></td><td colspan="2" style="background:#CCF5D3;color:#15803D;font-weight:800;">AKF-1316（中報）</td><td>空檔</td></tr>' +
-                '<tr><td><strong>車位 3｜技師林振豪</strong></td><td>空檔</td><td colspan="2" style="background:#FEF9C3;color:#92400E;font-weight:800;">BEH-3737</td></tr>' +
-              "</tbody>" +
-            "</table>" +
-          "</div>" +
-        "</div>" +
-      "</div>";
+      ${state.showSignPad ? `
+        <div class="wo-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong>顧客電子簽名板（請以手指或滑鼠簽名）</strong>
+            <div style="display:flex;gap:8px;">
+              <button id="sign-clear" class="wo-sc-btn is-outline">清除重簽</button>
+              <button id="sign-done" class="top-black-btn">確認簽名並派工</button>
+            </div>
+          </div>
+          <canvas id="sign-canvas" width="760" height="150" style="width:100%;height:150px;border:1px solid #9ca3af;background:#fafafa;touch-action:none;cursor:crosshair;"></canvas>
+        </div>
+      ` : ""}
 
-    // Init HTML5 Signature Pad
-    const canvas = $("sig-canvas");
-    const ctx = canvas.getContext("2d");
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#111827";
-    let drawing = false;
-    let hasSigned = v.signed;
+      <!-- 1:1 Bay Schedule Timeline (p-37.png bottom) -->
+      <table class="bay-grid">
+        <thead>
+          <tr>
+            <th style="width:120px;">技師</th>
+            <th style="width:85px;">車位</th>
+            <th>13:00　　　　　　　　14:00　　　　　　　　15:00　　　　　　　　16:00</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${DATA.BAY_SCHEDULE.map((row) => `
+            <tr>
+              <td style="font-weight:600;">${esc(row.tech)}</td>
+              <td>${esc(row.bay)}</td>
+              <td style="padding:2px 4px;">
+                <div class="bay-track">
+                  ${row.blocks.map((bl) => {
+                    const leftPct = Math.max(0, ((bl.start - 13) / 4) * 100);
+                    const widthPct = Math.min(100 - leftPct, (bl.dur / 4) * 100);
+                    return `<div class="bay-block ${bl.color}" style="left:${leftPct}%;width:${widthPct}%;">${esc(bl.plate)}</div>`;
+                  }).join("")}
+                </div>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
 
-    function getPos(e) {
-      const rect = canvas.getBoundingClientRect();
-      const touch = e.touches ? e.touches[0] : e;
-      return {
-        x: ((touch.clientX - rect.left) / rect.width) * canvas.width,
-        y: ((touch.clientY - rect.top) / rect.height) * canvas.height
+    $("wo-eta-input").onchange = (e) => { v.etaTime = e.target.value; };
+    body.querySelectorAll("[data-cstay]").forEach((b) => {
+      b.onclick = () => { v.stayType = b.getAttribute("data-cstay"); v.isInShop = v.stayType === "在廠"; renderWoConfirm(body, v); };
+    });
+    $("wo-send-voucher").onclick = () => showToast(`已發送取車憑證至 ${v.ownerName} My Toyota APP`);
+    $("wo-open-sign").onclick = () => { state.showSignPad = !state.showSignPad; renderWoConfirm(body, v); };
+    $("wo-confirm-save").onclick = () => {
+      if (v.stage !== "service" && v.stage !== "ready") {
+        v.stage = "service";
+        v.cardColor = v.isEM ? "purple" : "yellow";
+      }
+      showToast(`${v.plate} 工單已儲存並派工至「保修」`);
+    };
+
+    if (state.showSignPad) {
+      const cvs = $("sign-canvas");
+      const ctx = cvs.getContext("2d");
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = "round";
+      let drawing = false;
+      function getPos(e) {
+        const r = cvs.getBoundingClientRect();
+        const t = e.touches ? e.touches[0] : e;
+        return { x: (t.clientX - r.left) * (cvs.width / r.width), y: (t.clientY - r.top) * (cvs.height / r.height) };
+      }
+      const start = (e) => { drawing = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); e.preventDefault(); };
+      const move = (e) => { if (!drawing) return; const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); e.preventDefault(); };
+      const end = () => { drawing = false; };
+      cvs.addEventListener("mousedown", start); cvs.addEventListener("mousemove", move); window.addEventListener("mouseup", end);
+      cvs.addEventListener("touchstart", start, { passive: false }); cvs.addEventListener("touchmove", move, { passive: false }); cvs.addEventListener("touchend", end);
+      $("sign-clear").onclick = () => ctx.clearRect(0, 0, cvs.width, cvs.height);
+      $("sign-done").onclick = () => {
+        v.signed = true;
+        state.showSignPad = false;
+        if (v.stage !== "service" && v.stage !== "ready") { v.stage = "service"; v.cardColor = v.isEM ? "purple" : "yellow"; }
+        showToast(`${v.plate} 顧客簽名完成並派工！`);
+        renderWoConfirm(body, v);
       };
     }
-    const startDraw = (e) => { drawing = true; hasSigned = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
-    const moveDraw = (e) => { if (!drawing) return; e.preventDefault(); const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
-    const endDraw = () => { drawing = false; };
-
-    canvas.addEventListener("mousedown", startDraw);
-    canvas.addEventListener("mousemove", moveDraw);
-    window.addEventListener("mouseup", endDraw);
-    canvas.addEventListener("touchstart", startDraw, { passive: false });
-    canvas.addEventListener("touchmove", moveDraw, { passive: false });
-    canvas.addEventListener("touchend", endDraw);
-
-    $("btn-sig-clear").addEventListener("click", () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      hasSigned = false;
-    });
-    $("btn-sig-submit").addEventListener("click", () => {
-      v.etaTime = $("confirm-eta").value || v.etaTime;
-      v.signed = true;
-      v.stage = "service";
-      if (v.cardColor !== "green") v.cardColor = "yellow";
-      showToast(v.plate + " 顧客已簽名確認！看板已轉為黃色「保修中」");
-      state.activeNav = "kanban";
-      render();
-    });
   }
 
-  // ⑤ 中間報告 (Green-card add-on actions updating War Room Funnel live!)
+  // ----- Tab 5: 中間報告 (1:1 p-40.png + Live Kanban & War Room Sync) -----
   function renderWoMidReport(body, v) {
     const sa = getActiveSa();
     const profile = getProfile(sa.personality);
-    const pending = v.midAddons.filter((a) => a.status === "pending");
-    const addonTotal = pending.reduce((s, a) => s + a.price * a.qty, 0);
-    const baseTotal = v.workItems.reduce((s, it) => s + it.price * it.qty, 0);
+    const pendingOrAccepted = v.midAddons.filter((a) => a.status === "pending" || a.status === "accepted");
+    const addonSum = pendingOrAccepted.reduce((s, a) => s + Number(a.price || 0), 0);
+    const origSum = v.workItems.reduce((s, i) => s + Number(i.price || 0), 0);
 
-    body.innerHTML =
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">' +
-        '<div class="seg-group internal-only">' +
-          '<button class="seg-btn' + (state.midReportView === "cheat" ? " active" : "") + '" id="btn-mid-cheat">★ 專員小抄視角</button>' +
-          '<button class="seg-btn' + (state.midReportView === "customer" ? " active" : "") + '" id="btn-mid-cust">👁 給客人看視覺圖</button>' +
-        "</div>" +
-        '<span style="font-size:12.5px;color:#0F2B26;font-weight:700;">點「同意追加／轉待修／刪除」會即時更新「專員戰情室」三層漏斗與看板卡片！</span>' +
-      "</div>" +
+    function syncAfterMidDecision() {
+      const stillPending = v.midAddons.some((a) => a.status === "pending");
+      if (!stillPending && v.cardColor === "green") v.cardColor = "yellow";
+      syncChrome();
+    }
 
-      (pending.length === 0
-        ? '<div class="card-box" style="text-align:center;padding:28px;">' +
-            '<h3 style="color:#16A34A;">✓ 本車目前無待處理的技師追加項目</h3>' +
-            '<p style="color:#6B7280;">若想體驗綠色卡片中報連動，可切回看板點 <strong>AKF-1316</strong> 或 <strong>BKN-2185</strong>，或按右上角「重設模擬」。</p>' +
-            '<div style="display:flex;gap:10px;justify-content:center;margin-top:12px;">' +
-              '<button class="sw-btn-forest" id="btn-mid-to-wr">去看戰情室漏斗更新 →</button>' +
-              '<button class="sw-btn-emerald" id="btn-mid-to-deliv">前往 ⑥ 交車說明 →</button>' +
-            "</div>" +
-          "</div>"
-        : pending.map((a) =>
-            '<div class="card-box" style="margin-bottom:14px;border:2px solid #16A34A;">' +
-              '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">' +
-                "<div>" +
-                  '<span style="background:#DCFCE7;color:#166534;font-size:11.5px;font-weight:800;padding:3px 8px;border-radius:999px;">技師追加項目｜' + a.cat + "</span>" +
-                  '<h3 style="margin:6px 0 4px;">' + a.name + "（" + fmtMoney(a.price * a.qty) + "）</h3>" +
-                  '<div style="font-size:13px;color:#374151;">技師實測紀錄：<strong>' + a.techNote + "</strong></div>" +
-                "</div>" +
-                '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-                  '<button class="sw-btn-emerald" data-mid-act="accept" data-aid="' + a.id + '">✓ 同意追加（入工單＋算成交）</button>' +
-                  '<button class="sw-btn-dark" data-mid-act="defer" data-aid="' + a.id + '">轉待修（帶入交車提醒）</button>' +
-                  '<button class="sw-btn-outline" data-mid-act="delete" data-aid="' + a.id + '">刪除</button>' +
-                "</div>" +
-              "</div>" +
-              (state.midReportView === "customer" || state.customerCleanMode
-                ? renderVisualDiagramSvg(a.zone === "tire" ? "tire" : "battery")
-                : '<div class="cheat-card internal-only" style="margin-top:12px;">' +
-                    '<span class="cheat-tag">內部小抄｜' + profile.name + "</span>" +
-                    '<div style="font-size:13.5px;font-weight:700;">' + (a.zone === "tire" ? profile.cheatAnalogies.tire : profile.cheatAnalogies.battery) + "</div>" +
-                  "</div>") +
-            "</div>"
-          ).join("")) +
+    body.innerHTML = `
+      <div class="wo-shortcut-bar" style="margin-top:0;">
+        <span style="font-weight:700;font-size:13.5px;">追加項目</span>
+        <button id="mid-defer-all" class="top-black-btn">轉待修</button>
+      </div>
 
-      '<div class="total-bar-dark"><span>本次追加項目小計</span><span>' + fmtMoney(addonTotal) + "</span></div>" +
-      '<div class="total-bar-dark" style="margin-top:6px;"><span>原工單金額小計</span><span>' + fmtMoney(baseTotal) + "</span></div>" +
-      '<div class="total-bar-black"><span>金額合計</span><span>' + fmtMoney(addonTotal + baseTotal) + "</span></div>";
+      ${v.midAddons.length ? v.midAddons.map((ad, idx) => `
+        <div class="wo-card" style="padding:12px 14px;margin-bottom:8px;">
+          <div style="display:grid;grid-template-columns:28px 42px 1fr 70px 56px 52px 70px 70px auto;gap:8px;align-items:center;font-size:13px;">
+            <input type="checkbox" ${ad.status !== "deferred" && ad.status !== "deleted" ? "checked" : ""} />
+            <div style="color:#6b7280;"><span class="wo-line-sub">商品別</span>N</div>
+            <div>
+              <span class="wo-line-sub">${esc(ad.code || "ADDON")}｜${esc(ad.techNote || "")}</span>
+              <strong>${esc(ad.name)}</strong>
+              ${ad.status !== "pending" ? `<span style="margin-left:8px;font-size:11px;font-weight:700;color:${ad.status === "accepted" ? "#15803d" : "#b45309"};">[${ad.status === "accepted" ? "已同意追加" : ad.status === "deferred" ? "已轉待修" : "已刪除"}]</span>` : ""}
+            </div>
+            <div><span class="wo-line-sub">整備</span>有費</div>
+            <div><span class="wo-line-sub">數量</span>1</div>
+            <div><span class="wo-line-sub">折數</span>1</div>
+            <div><span class="wo-line-sub">單價</span>${fmtMoney(ad.price)}</div>
+            <div><span class="wo-line-sub">零件</span>${fmtMoney(ad.price)}</div>
+            <div style="display:flex;gap:5px;">
+              ${ad.status === "pending" ? `
+                <button class="top-black-btn" style="background:#15803d;padding:5px 9px;" data-mid-ok="${idx}">同意追加</button>
+                <button class="top-black-btn" style="padding:5px 9px;" data-mid-defer="${idx}">轉待修</button>
+                <button class="wo-sc-btn is-outline" style="padding:5px 8px;" data-mid-del="${idx}">刪除</button>
+              ` : ""}
+            </div>
+          </div>
 
-    const btnCheat = $("btn-mid-cheat");
-    const btnCust = $("btn-mid-cust");
-    if (btnCheat) btnCheat.addEventListener("click", () => { state.midReportView = "cheat"; renderWoMidReport(body, v); });
-    if (btnCust) btnCust.addEventListener("click", () => { state.midReportView = "customer"; renderWoMidReport(body, v); });
+          ${ad.status === "pending" && !state.customerCleanMode ? `
+            <div class="cheat-box" style="margin-top:10px;">
+              <div class="cheat-head">★ 追加說明小抄（${esc(profile.name)}｜點右下角按鈕可切「給客人看」）</div>
+              <div class="cheat-txt">${esc(profile.cheatAnalogies[ad.visualType || (/胎|後輪|前輪|橫濱|米其林/.test(ad.name) ? "tire" : /煞|來令/.test(ad.name) ? "brake" : "battery")] || profile.cheatAnalogies.battery)}</div>
+            </div>
+          ` : ""}
+        </div>
+      `).join("") : `<div class="wo-card" style="color:#6b7280;font-size:13px;">本車目前無技師送出之追加項目。</div>`}
 
-    const toWr = $("btn-mid-to-wr");
-    if (toWr) toWr.addEventListener("click", () => { state.activeNav = "warroom"; state.warRoomTab = "radar"; render(); });
-    const toDeliv = $("btn-mid-to-deliv");
-    if (toDeliv) toDeliv.addEventListener("click", () => { state.activeWoTab = "delivery"; renderWorkOrder($("sw-main")); });
+      <div style="font-size:12.5px;font-weight:700;margin-top:10px;">重點檢修項目</div>
+      <div class="wo-subtotal-gray-bar">
+        <span>追加項目金額小計</span>
+        <span>$ ${fmtMoney(addonSum)}</span>
+      </div>
 
-    body.querySelectorAll("[data-mid-act]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const act = btn.getAttribute("data-mid-act");
-        const aid = btn.getAttribute("data-aid");
-        const item = v.midAddons.find((x) => x.id === aid);
-        if (!item) return;
+      <div class="wo-card">
+        <div class="sra-field"><label>待修建議備註</label><input type="text" value="${esc(v.deferredAdvice || "")}" placeholder="若轉待修請輸入提醒備註" /></div>
+      </div>
 
-        sa.funnel.opportunities += 1;
-        if (act === "accept") {
-          item.status = "accepted";
-          v.workItems.push({ id: "w-" + Date.now(), code: "ADD-01", name: item.name, cat: item.cat, qty: item.qty, price: item.price });
+      <div style="font-size:12.5px;font-weight:700;margin:10px 0 6px;">本次作業</div>
+      ${v.workItems.map((it) => `
+        <div class="wo-line-card" style="grid-template-columns:88px 1fr 78px 56px 52px 68px 68px 68px;">
+          <div style="text-align:center;color:#6b7280;"><span class="wo-line-sub">商品別</span>${esc(it.cat || "A")}</div>
+          <div><span class="wo-line-sub">${esc(it.code)}</span><strong>${esc(it.name)}</strong></div>
+          <div><span class="wo-line-sub">整備</span>有費</div>
+          <div><span class="wo-line-sub">數量</span>${it.qty || 1}</div>
+          <div><span class="wo-line-sub">折數</span>1</div>
+          <div><span class="wo-line-sub">單價</span>${fmtMoney(it.price)}</div>
+          <div><span class="wo-line-sub">工資</span>${it.cat === "工資" ? fmtMoney(it.price) : ""}</div>
+          <div><span class="wo-line-sub">零件</span>${it.cat !== "工資" ? fmtMoney(it.price) : ""}</div>
+        </div>
+      `).join("")}
+
+      <div class="wo-subtotal-gray-bar">
+        <span>本次作業金額小計</span>
+        <span>$ ${fmtMoney(origSum)}</span>
+      </div>
+
+      <div class="wo-total-black-bar">
+        <span>^</span>
+        <span>金額合計　$ ${fmtMoney(origSum + addonSum)}</span>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-mid-ok]").forEach((b) => {
+      b.onclick = () => {
+        const ad = v.midAddons[Number(b.getAttribute("data-mid-ok"))];
+        ad.status = "accepted";
+        v.workItems.push({ code: ad.code || "ADDON", name: ad.name, cat: "N", qty: 1, price: ad.price });
+        if (ad.categoryKey) {
           sa.funnel.pitched += 1;
           sa.funnel.closed += 1;
-          if (sa.scores[item.cat] !== undefined) sa.scores[item.cat] = Math.min(100, sa.scores[item.cat] + 4);
-          showToast("✓ 已同意追加！加入工單並同步更新「專員戰情室」成交率");
-        } else if (act === "defer") {
-          item.status = "deferred";
-          sa.funnel.pitched += 1;
-          v.deliveryDeferred.push({
-            name: item.cat,
-            riskLevel: item.riskLevel,
-            lineTiming: item.lineTiming,
-            phenomenon: item.phenomenon,
-            impact: item.impact
-          });
-          showToast("已轉待修！已自動寫入 ⑥ 交車說明高風險待修建議");
-        } else {
-          item.status = "deleted";
-          showToast("已移除該追加項目，並同步記錄至戰情室漏斗");
+          sa.sixScores[ad.categoryKey] = Math.min(100, (sa.sixScores[ad.categoryKey] || 65) + 4);
         }
-
-        // If no more pending add-ons, switch card to 白底綠字 (完成中報)!
-        if (!v.midAddons.some((x) => x.status === "pending")) {
-          v.cardColor = "green-outline";
-        }
-        syncChrome();
+        syncAfterMidDecision();
+        showToast(`已同意追加「${ad.name}」並回傳技師！看板卡片轉黃色、戰情室實績已更新`);
         renderWoMidReport(body, v);
-      });
+      };
     });
+    body.querySelectorAll("[data-mid-defer]").forEach((b) => {
+      b.onclick = () => {
+        const ad = v.midAddons[Number(b.getAttribute("data-mid-defer"))];
+        ad.status = "deferred";
+        sa.funnel.pitched += 1;
+        v.deliveryDeferred.push({
+          name: ad.name,
+          riskLevel: "優先處理",
+          lineTiming: "離廠 7 天後 LINE 推播",
+          phenomenon: ad.techNote || "檢測低於標準",
+          impact: ad.impact || "建議盡速回廠更換，確保行車安全。"
+        });
+        syncAfterMidDecision();
+        showToast(`已將「${ad.name}」轉待修並帶入交車高風險提醒`);
+        renderWoMidReport(body, v);
+      };
+    });
+    body.querySelectorAll("[data-mid-del]").forEach((b) => {
+      b.onclick = () => {
+        const ad = v.midAddons[Number(b.getAttribute("data-mid-del"))];
+        ad.status = "deleted";
+        syncAfterMidDecision();
+        showToast(`已自追加項目移除「${ad.name}」`);
+        renderWoMidReport(body, v);
+      };
+    });
+    $("mid-defer-all").onclick = () => {
+      const p = v.midAddons.find((a) => a.status === "pending");
+      if (p) {
+        const btn = body.querySelector("[data-mid-defer]");
+        if (btn) btn.click();
+      } else {
+        showToast("目前無待處理的追加項目");
+      }
+    };
   }
 
-  // ⑥ 交車說明 (Final bill + Official 高風險待修建議 + 完成交車)
+  // ----- Tab 6: 交車說明 (1:1 p-42, p-43, p-44) -----
   function renderWoDelivery(body, v) {
-    const total = v.workItems.reduce((s, it) => s + it.qty * it.price, 0);
+    const total = v.workItems.reduce((s, i) => s + Number(i.price || 0), 0);
+    const signed = !!state.deliverySignDone[v.id];
 
-    body.innerHTML =
-      '<div class="wo-grid-2">' +
-        '<div class="card-box">' +
-          "<h3>本次交車結帳明細</h3>" +
-          '<div class="sw-table-wrap">' +
-            '<table class="sw-table">' +
-              "<thead><tr><th>作業與零件項目</th><th>數量</th><th>金額</th></tr></thead>" +
-              "<tbody>" +
-                v.workItems.map((it) => '<tr><td class="left">' + it.name + "</td><td>" + it.qty + "</td><td><strong>" + fmtMoney(it.qty * it.price) + "</strong></td></tr>").join("") +
-              "</tbody>" +
-            "</table>" +
-          "</div>" +
-          '<div class="total-bar-black"><span>應收總金額</span><span>' + fmtMoney(total) + "</span></div>" +
-          '<div style="margin-top:14px;display:flex;justify-content:flex-end;">' +
-            '<button class="sw-btn-emerald" id="btn-finish-delivery" style="min-height:46px;padding:0 24px;">🔑 完成交車說明（看板轉「待交」）</button>' +
-          "</div>" +
-        "</div>" +
+    body.innerHTML = `
+      <!-- 使用人資料 (p-42 top) -->
+      <div class="wo-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong style="font-size:13.5px;">使用人資料</strong>
+          <button id="deliv-edit-user" class="top-black-btn">編輯使用人資料</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1.2fr 1fr 1fr;gap:14px;margin-bottom:10px;">
+          <div class="sra-field"><label>統編</label><input type="text" value="" /></div>
+          <div class="sra-field"><label>名稱</label><input type="text" value="${esc(v.ownerName)}" /></div>
+          <div class="sra-field"><label>住家電話</label><input type="text" value="00XX-XXXX-001" /></div>
+          <div class="sra-field"><label>公司電話</label><input type="text" value="" /></div>
+        </div>
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:14px;margin-bottom:10px;">
+          <div class="sra-field"><label>地址</label><input type="text" value="測試市測試區測試路 1 號" /></div>
+          <div class="sra-field"><label>行動電話</label><input type="text" value="${esc(v.phone)}" /></div>
+        </div>
+        <div class="sra-field" style="max-width:460px;"><label>EMAIL</label><input type="text" value="owner@training.example" /></div>
+      </div>
 
-        '<div class="card-box">' +
-          "<h3>高風險待修建議與 LINE 推播時機（官方標準）</h3>" +
-          (v.deliveryDeferred.length === 0
-            ? '<p style="color:#6B7280;font-size:13px;">本車目前無轉待修項目（若於 ⑤ 中間報告點「轉待修」，會自動帶入這裡並排定 LINE 推播）。</p>'
-            : '<div class="sw-table-wrap"><table class="sw-table">' +
-                "<thead><tr><th>分級</th><th>推播時程</th><th>項目／現象</th><th>影響性說明</th></tr></thead>" +
-                "<tbody>" +
-                  v.deliveryDeferred.map((d) =>
-                    "<tr>" +
-                      '<td><span class="tl-badge ' + (d.riskLevel === "優先處理" ? "tl-red" : "tl-green") + '">' + d.riskLevel + "</span></td>" +
-                      "<td><strong>" + d.lineTiming + "</strong></td>" +
-                      "<td><strong>" + d.name + "</strong><br/>" + d.phenomenon + "</td>" +
-                      '<td class="left" style="font-size:12.5px;">' + d.impact + "</td>" +
-                    "</tr>"
-                  ).join("") +
-                "</tbody>" +
-              "</table></div>") +
-          '<div style="margin-top:12px;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;font-size:12px;color:#4B5563;">' +
-            "<strong>和泰官方推播規則：</strong>優先處理（輪胎、電瓶、煞車來令片、煞車油等）＝<strong>離廠 7 天後 LINE 推播</strong>；建議處理（避震器、皮帶、傳動軸）＝<strong>離廠 2 個月後 LINE 推播</strong>。" +
-          "</div>" +
-        "</div>" +
-      "</div>";
+      <!-- 檢查項目概要 (p-42 bottom) -->
+      <div class="wo-card">
+        <div style="font-size:13px;font-weight:700;margin-bottom:8px;">${esc(v.model)} 定期保養檢查項目</div>
+        <div class="cost-zones-top">
+          <div class="cost-zone-card">${ico("engine", 22)}<div><div class="cost-zone-title">引擎室</div><div class="cost-zone-cnt">9項目 ✓</div></div></div>
+          <div class="cost-zone-card">${ico("seat", 22)}<div><div class="cost-zone-title">駕駛室</div><div class="cost-zone-cnt">9項目 ✓</div></div></div>
+          <div class="cost-zone-card">${ico("trunk", 22)}<div><div class="cost-zone-title">車廂</div><div class="cost-zone-cnt">3項目 ✓</div></div></div>
+          <div class="cost-zone-card">${ico("chassis", 22)}<div><div class="cost-zone-title">底盤和車身</div><div class="cost-zone-cnt">6項目 ✓</div></div></div>
+        </div>
+      </div>
 
-    $("btn-finish-delivery").addEventListener("click", () => {
+      <!-- 本次作業內容 (p-43 top) -->
+      <div style="font-size:13px;font-weight:700;margin:8px 0 6px;">本次作業內容</div>
+      ${v.workItems.map((it) => `
+        <div class="wo-line-card" style="grid-template-columns:88px 1fr 78px 56px 52px 68px 68px;">
+          <div style="text-align:center;color:#6b7280;"><span class="wo-line-sub">商品別</span>${esc(it.cat || "A")}</div>
+          <div><span class="wo-line-sub">${esc(it.code)}</span><strong>${esc(it.name)}</strong></div>
+          <div><span class="wo-line-sub">整備</span>有費</div>
+          <div><span class="wo-line-sub">數量</span>${it.qty || 1}</div>
+          <div><span class="wo-line-sub">折數</span>1</div>
+          <div><span class="wo-line-sub">單價</span>${fmtMoney(it.price)}</div>
+          <div><span class="wo-line-sub">金額</span>${fmtMoney(it.price)}</div>
+        </div>
+      `).join("")}
+
+      <div class="wo-subtotal-gray-bar">
+        <span>金額總計</span>
+        <span>$ ${fmtMoney(total)}</span>
+      </div>
+
+      <!-- 待修建議備註 & 重點待修建議與影響說明 (p-43 & p-44) -->
+      <div class="wo-card">
+        <div style="font-size:11.5px;color:#6b7280;margin-bottom:4px;">待修建議備註</div>
+        <div style="font-size:13px;padding-bottom:10px;border-bottom:1px solid #d1d5db;margin-bottom:12px;">${esc(v.deferredAdvice || "無待修建議")}</div>
+
+        <div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:6px;">重點待修建議與影響說明</div>
+        ${v.deliveryDeferred && v.deliveryDeferred.length ? v.deliveryDeferred.map((d) => `
+          <div style="border:1px solid #d1d5db;padding:10px 14px;margin-bottom:6px;background:#fff;">
+            <div style="font-size:13px;font-weight:700;margin-bottom:3px;">
+              ${esc(d.name)}（${esc(d.phenomenon)}）
+              <span style="margin-left:8px;font-size:11px;padding:2px 7px;border-radius:2px;background:${d.riskLevel === "優先處理" ? "#fee2e2" : "#dcfce7"};color:${d.riskLevel === "優先處理" ? "#b91c1c" : "#15803d"};">${esc(d.riskLevel)}｜${esc(d.lineTiming)}</span>
+            </div>
+            <div style="font-size:13px;color:#374151;">${esc(d.impact)}</div>
+          </div>
+        `).join("") : `<div style="border:1px solid #e5e7eb;padding:10px 14px;font-size:13px;color:#6b7280;">本次無高風險待修建議。</div>`}
+      </div>
+
+      <!-- 優惠券抵扣 + Full-Width Red Footer Bar + 桌邊結帳鎖定 (1:1 p-43) -->
+      <div style="background:#fff;border:1px solid #e5e7eb;padding:10px 22px;display:flex;justify-content:flex-end;gap:48px;font-size:14px;font-weight:700;">
+        <span>優惠券抵扣</span><span>$ 0</span>
+      </div>
+      <div class="delivery-red-bar">
+        <div class="delivery-sign-cell" id="deliv-sign-btn">${ico("pen", 14)} ${signed ? "✓ 顧客已簽名確認" : "顧客簽名"}</div>
+        <div class="delivery-total-cell"><span>金額總計</span><span>$ ${fmtMoney(total)}</span></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+        <button id="deliv-lock-btn" class="top-black-btn">桌邊結帳鎖定</button>
+      </div>
+    `;
+
+    $("deliv-edit-user").onclick = () => showToast("已開啟使用人資料編輯模式");
+    $("deliv-sign-btn").onclick = () => {
+      state.deliverySignDone[v.id] = true;
+      showToast(`${v.plate} 交車說明顧客簽名完成！`);
+      renderWoDelivery(body, v);
+    };
+    $("deliv-lock-btn").onclick = () => {
       v.stage = "ready";
       v.cardColor = "white";
-      showToast(v.plate + " 已完成交車說明！看板已移至「待交」");
-      state.activeNav = "kanban";
-      render();
-    });
+      showToast(`${v.plate} 已完成桌邊結帳鎖定（模擬）`);
+    };
   }
 
   // ===== Global Event Wiring =====
   function initEvents() {
-    // Brand / Home click
-    const goHome = () => { state.activeNav = "kanban"; state.drawerVehicleId = null; render(); };
-    $("btn-home-brand").addEventListener("click", goHome);
-    $("brand-title-click").addEventListener("click", goHome);
+    $("btn-logo-home").onclick = () => { state.activeNav = "kanban"; state.activeWoSub = null; render(); };
+    $("btn-quick-search").onclick = () => { state.plateSearchOpen = !state.plateSearchOpen; syncChrome(); };
+    $("btn-sidebar-search").onclick = () => { state.plateSearchOpen = !state.plateSearchOpen; syncChrome(); };
 
-    // Scope toggle (自有預約 / 全廠預約)
-    const setScope = (sc) => {
-      state.scope = sc;
-      showToast(sc === "all" ? "已切換為「全廠預約」（看板顯示全廠車輛＋開放廠長看板）" : "已切換為「自有預約」");
+    const toggleScope = () => { state.scope = state.scope === "mine" ? "all" : "mine"; render(); };
+    $("scope-switch-track").onclick = toggleScope;
+    $("scope-mine").onclick = () => { state.scope = "mine"; render(); };
+    $("scope-all").onclick = () => { state.scope = "all"; render(); };
+
+    $("sa-select").onchange = (e) => {
+      state.activeSaId = e.target.value;
+      showToast(`已切換服務專員：${getActiveSa().name}`);
       render();
     };
-    $("scope-mine").addEventListener("click", () => setScope("mine"));
-    $("scope-all").addEventListener("click", () => setScope("all"));
-    $("scope-switch-track").addEventListener("click", () => setScope(state.scope === "mine" ? "all" : "mine"));
 
-    // SA switcher
-    $("sa-switcher").addEventListener("change", (e) => {
-      state.activeSaId = e.target.value;
-      const sa = getActiveSa();
-      showToast("已切換登入專員：" + sa.name + "（" + getProfile(sa.personality).name + "）");
+    $("btn-refresh").onclick = () => { render(); showToast("已重新整理看板資料"); };
+    $("btn-reset-sim").onclick = () => { initState(); render(); showToast("已清除模擬並恢復初始資料"); };
+
+    $("btn-cast-customer").onclick = () => {
+      state.customerCleanMode = !state.customerCleanMode;
       render();
-    });
+      showToast(state.customerCleanMode ? "已切換為「給客人看」純淨模式" : "已返回專員畫面");
+    };
+    $("btn-exit-customer-mode").onclick = () => { state.customerCleanMode = false; render(); };
 
-    // Reset simulation
-    $("btn-reset-sim").addEventListener("click", () => {
-      state = DATA.getInitialState();
-      simQuantities = { maint: 1, tire: 0, battery: 0, chem: 0 };
-      showToast("已重設所有模擬資料與看板狀態！");
-      render();
-    });
+    $("drawer-backdrop").onclick = closeDrawer;
 
-    // Refresh
-    $("btn-refresh").addEventListener("click", () => {
-      showToast("已同步最新車辨與看板狀態");
-      render();
-    });
-
-    // Notification popover
-    $("btn-notify").addEventListener("click", () => {
-      const pop = $("notify-popover");
-      if (!pop.classList.contains("hidden")) {
-        pop.classList.add("hidden");
-        return;
-      }
-      const greens = state.vehicles.filter((v) => v.cardColor === "green" && v.midAddons.some((a) => a.status === "pending"));
-      pop.innerHTML =
-        '<div style="font-weight:800;margin-bottom:8px;display:flex;justify-content:space-between;"><span>技師追加與待辦通知</span><button id="close-pop" style="border:none;background:none;font-weight:800;">✕</button></div>' +
-        (greens.length === 0
-          ? '<div style="font-size:13px;color:#6B7280;">目前無未處理的綠色卡片追加通知。</div>'
-          : greens.map((g) =>
-              '<div style="padding:8px;background:#F0FDF4;border:1px solid #86EFAC;border-radius:8px;margin-bottom:6px;font-size:13px;">' +
-                "<strong>⚡ " + g.plate + "</strong> 技師送出 " + g.midAddons.filter((a) => a.status === "pending").length + " 項追加需求" +
-                '<div style="margin-top:6px;"><button class="sw-btn-emerald" data-pop-mid="' + g.id + '" style="min-height:32px;padding:0 10px;font-size:12px;">立即前往中間報告</button></div>' +
-              "</div>"
-            ).join(""));
+    // Notification Bell Popover
+    $("btn-bell").onclick = () => {
+      const pop = $("notif-popover");
+      state.notifOpen = !state.notifOpen;
+      if (!state.notifOpen) { pop.classList.add("hidden"); return; }
+      const greens = state.vehicles.filter((v) => v.midAddons.some((a) => a.status === "pending"));
+      pop.innerHTML = `
+        <div style="font-weight:700;padding:10px 14px;border-bottom:1px solid #e5e7eb;">系統通知（${greens.length}）</div>
+        ${greens.length ? greens.map((v) => `
+          <div style="padding:10px 14px;border-bottom:1px solid #f0f0f0;cursor:pointer;" data-notif-v="${v.id}">
+            <div style="font-weight:700;color:#15803d;">🟢 ${esc(v.plate)} 技師送出追加需求</div>
+            <div style="font-size:12px;color:#4b5563;">${esc(v.techName)}：點此進入中間報告說明</div>
+          </div>
+        `).join("") : `<div style="padding:14px;font-size:12.5px;color:#6b7280;">目前無待處理追加通知</div>`}
+      `;
       pop.classList.remove("hidden");
-      $("close-pop").addEventListener("click", () => pop.classList.add("hidden"));
-      pop.querySelectorAll("[data-pop-mid]").forEach((b) => b.addEventListener("click", () => {
-        pop.classList.add("hidden");
-        openWorkOrder(b.getAttribute("data-pop-mid"), "midreport");
-      }));
+      pop.querySelectorAll("[data-notif-v]").forEach((row) => {
+        row.onclick = () => {
+          state.notifOpen = false;
+          pop.classList.add("hidden");
+          openWorkOrder(row.getAttribute("data-notif-v"), "midreport");
+        };
+      });
+    };
+
+    document.querySelectorAll(".side-item").forEach((btn) => {
+      btn.onclick = () => {
+        state.activeNav = btn.getAttribute("data-nav");
+        state.activeWoSub = null;
+        render();
+      };
     });
 
-    // Exit customer clean mode
-    $("btn-exit-customer-mode").addEventListener("click", () => {
-      state.customerCleanMode = false;
+    window.addEventListener("hashchange", () => {
+      applyHashRoute();
       render();
     });
-
-    // Left 7+1 sidebar navigation
-    document.querySelectorAll(".side-item").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.activeNav = btn.getAttribute("data-nav");
-        state.drawerVehicleId = null;
-        render();
-      });
-    });
-
-    // Drawer backdrop close
-    $("drawer-backdrop").addEventListener("click", closeDrawer);
-
-    // Live clock updater
-    setInterval(() => {
-      const el = $("live-clock-time");
-      if (el) el.textContent = formatClock().time;
-    }, 30000);
   }
 
+  initState();
+  applyHashRoute();
   initEvents();
   render();
 })();
