@@ -1290,7 +1290,7 @@
 
         '<div class="card-box">' +
           "<h3>個人三層銷售漏斗（連動真實 SW 工單與中報）</h3>" +
-          '<p style="font-size:12.5px;color:#6B7280;margin:0 0 12px;">去「SA看板 → 點綠卡 TST-1002 → ⑤ 中間報告」點「同意追加／轉待修／刪除」，這裡的數字會即時跳動！</p>' +
+          '<p style="font-size:12.5px;color:#6B7280;margin:0 0 12px;">去「SA看板 → 點綠卡 TST-1002 → ⑤ 中間報告」處理追加項目，顧客簽名後儲存，這裡的數字會即時跳動！</p>' +
           '<div class="funnel-step">' +
             '<div style="display:flex;justify-content:space-between;"><strong>① 銷售機會（達週期零件／技師追加）</strong><strong>' + opp + " 筆</strong></div>" +
             '<div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:100%;background:#0F2B26;"></div></div>' +
@@ -1822,7 +1822,22 @@
       b.onclick = () => {
         const sc = b.getAttribute("data-sc");
         if (sc === "script") { state.activeNav = "knowledge"; render(); }
-        else if (sc === "auto") { v._autoRecommended = true; emitExam("order_auto", { plate: v.plate }); addItemOnce({ code: "AUTO-01", name: "定保週期自動推薦：煞車油更換", cat: "N", price: 1120 }); }
+        else if (sc === "auto") {
+          v._autoRecommended = true;
+          emitExam("order_auto", { plate: v.plate });
+          const rec = (v._recommendedItems || []).concat([
+            { code: "08823-80012", name: "定保週期自動推薦：煞車油更換", cat: "N", qty: 1, price: 1120 }
+          ]);
+          let added = 0;
+          rec.forEach((item) => {
+            if (!v.workItems.some((x) => x.code === item.code)) {
+              v.workItems.push(Object.assign({}, item));
+              added += 1;
+            }
+          });
+          showToast(added ? ("已帶入 " + added + " 項定保套餐與週期性零件") : "推薦項目已在工單中");
+          renderWoOrder(body, v);
+        }
         else if (sc === "safety") addItemOnce({ code: "HTE031", name: "免費安全健診", cat: "工資", price: 0 });
         else if (sc === "ac") addItemOnce({ code: "HTT117", name: "冷氣健診", cat: "工資", price: 0 });
         else if (sc === "other") addItemOnce({ code: "12099", name: "其他檢查作業 (12099)", cat: "工資", price: 0 });
@@ -2208,7 +2223,7 @@
             <strong>顧客電子簽名板（請以手指或滑鼠簽名）</strong>
             <div style="display:flex;gap:8px;">
               <button id="sign-clear" class="wo-sc-btn is-outline">清除重簽</button>
-              <button id="sign-done" class="top-black-btn">確認簽名並派工</button>
+              <button id="sign-done" class="top-black-btn">確認簽名</button>
             </div>
           </div>
           <canvas id="sign-canvas" width="760" height="150" style="width:100%;height:150px;border:1px solid #9ca3af;background:#fafafa;touch-action:none;cursor:crosshair;"></canvas>
@@ -2254,12 +2269,13 @@
     $("wo-open-sign").onclick = () => { state.showSignPad = !state.showSignPad; renderWoConfirm(body, v); };
     $("wo-confirm-save").onclick = () => {
       v._confirmSaved = true;
+      v._confirmSnapshot = { etaTime: v.etaTime, signed: !!v.signed };
       if (v.stage !== "service" && v.stage !== "ready") {
         v.stage = "service";
         v.cardColor = v.isEM ? "purple" : "yellow";
       }
       emitExam("confirm_save", { plate: v.plate, signed: v.signed, etaTime: v.etaTime });
-      showToast(`${v.plate} 工單已儲存並派工至「保修」`);
+      showToast(`${v.plate} 工單已儲存`);
     };
 
     if (state.showSignPad) {
@@ -2282,11 +2298,9 @@
       $("sign-clear").onclick = () => ctx.clearRect(0, 0, cvs.width, cvs.height);
       $("sign-done").onclick = () => {
         v.signed = true;
-        v._confirmSaved = true;
         state.showSignPad = false;
-        if (v.stage !== "service" && v.stage !== "ready") { v.stage = "service"; v.cardColor = v.isEM ? "purple" : "yellow"; }
         emitExam("confirm_sign", { plate: v.plate });
-        showToast(`${v.plate} 顧客簽名完成並派工！`);
+        showToast(`${v.plate} 顧客簽名完成`);
         renderWoConfirm(body, v);
       };
     }
@@ -2313,27 +2327,21 @@
       </div>
 
       ${v.midAddons.length ? v.midAddons.map((ad, idx) => `
-        <div class="wo-card" style="padding:12px 14px;margin-bottom:8px;">
+        <div class="wo-card" data-mid-row="${idx}" style="padding:12px 14px;margin-bottom:8px;touch-action:pan-y;">
           <div style="display:grid;grid-template-columns:28px 42px 1fr 70px 56px 52px 70px 70px auto;gap:8px;align-items:center;font-size:13px;">
-            <input type="checkbox" ${ad.status !== "deferred" && ad.status !== "deleted" ? "checked" : ""} />
+            <input type="checkbox" data-mid-check="${idx}" aria-label="選取 ${esc(ad.name)}" ${ad._checked ? "checked" : ""} ${ad.status === "pending" ? "" : "disabled"} style="width:20px;height:20px;" />
             <div style="color:#6b7280;"><span class="wo-line-sub">商品別</span>N</div>
             <div>
               <span class="wo-line-sub">${esc(ad.code || "ADDON")}｜${esc(ad.techNote || "")}</span>
               <strong>${esc(ad.name)}</strong>
-              ${ad.status !== "pending" ? `<span style="margin-left:8px;font-size:11px;font-weight:700;color:${ad.status === "accepted" ? "#15803d" : "#b45309"};">[${ad.status === "accepted" ? "已同意追加" : ad.status === "deferred" ? "已轉待修" : "已刪除"}]</span>` : ""}
+              ${ad.status !== "pending" ? `<span style="margin-left:8px;font-size:11px;font-weight:700;color:${ad.status === "accepted" ? "#15803d" : "#b45309"};">[${ad.status === "accepted" ? "已加入工單" : ad.status === "deferred" ? "已轉待修" : "已刪除"}]</span>` : ""}
             </div>
             <div><span class="wo-line-sub">整備</span>有費</div>
             <div><span class="wo-line-sub">數量</span>1</div>
             <div><span class="wo-line-sub">折數</span>1</div>
             <div><span class="wo-line-sub">單價</span>${fmtMoney(ad.price)}</div>
             <div><span class="wo-line-sub">零件</span>${fmtMoney(ad.price)}</div>
-            <div style="display:flex;gap:5px;">
-              ${ad.status === "pending" ? `
-                <button class="top-black-btn" style="background:#15803d;padding:5px 9px;" data-mid-ok="${idx}">同意追加</button>
-                <button class="top-black-btn" style="padding:5px 9px;" data-mid-defer="${idx}">轉待修</button>
-                <button class="wo-sc-btn is-outline" style="padding:5px 8px;" data-mid-del="${idx}">刪除</button>
-              ` : ""}
-            </div>
+            <div></div>
           </div>
 
           ${ad.status === "pending" && !state.customerCleanMode ? `
@@ -2376,7 +2384,7 @@
 
       <div class="wo-total-black-bar">
         <span>^</span>
-        <span>金額合計　$ ${fmtMoney(origSum + addonSum)}</span>
+        <span>金額合計　$ ${fmtMoney(origSum + v.midAddons.filter((ad) => ad.status === "pending").reduce((sum, ad) => sum + Number(ad.price || 0), 0))}</span>
       </div>
       <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:10px;">
         ${v._midSigned ? `<span style="font-size:12.5px;color:#15803d;font-weight:700;">✓ 顧客已簽名</span>` : ""}
@@ -2385,68 +2393,87 @@
       </div>
     `;
 
-    body.querySelectorAll("[data-mid-ok]").forEach((b) => {
-      b.onclick = () => {
-        const ad = v.midAddons[Number(b.getAttribute("data-mid-ok"))];
-        ad.status = "accepted";
-        v.workItems.push({ code: ad.code || "ADDON", name: ad.name, cat: "N", qty: 1, price: ad.price });
-        if (ad.categoryKey) {
-          sa.funnel.pitched += 1;
-          sa.funnel.closed += 1;
-          sa.sixScores[ad.categoryKey] = Math.min(100, (sa.sixScores[ad.categoryKey] || 65) + 4);
-        }
-        syncAfterMidDecision();
-        showToast(`已同意追加「${ad.name}」並回傳技師！看板卡片轉黃色、戰情室實績已更新`);
-        renderWoMidReport(body, v);
+    function changed() {
+      v._midSigned = false;
+      v._midSaved = false;
+      syncAfterMidDecision();
+      renderWoMidReport(body, v);
+    }
+    body.querySelectorAll("[data-mid-check]").forEach((cb) => {
+      cb.onchange = () => {
+        v.midAddons[Number(cb.getAttribute("data-mid-check"))]._checked = cb.checked;
       };
     });
-    body.querySelectorAll("[data-mid-defer]").forEach((b) => {
-      b.onclick = () => {
-        const ad = v.midAddons[Number(b.getAttribute("data-mid-defer"))];
+    body.querySelectorAll("[data-mid-row]").forEach((row) => {
+      let sx = null, sy = null;
+      row.addEventListener("pointerdown", (ev) => {
+        if (ev.target.closest("input,button,select")) return;
+        sx = ev.clientX; sy = ev.clientY;
+      });
+      row.addEventListener("pointerup", (ev) => {
+        if (sx === null) return;
+        const dx = ev.clientX - sx, dy = ev.clientY - sy;
+        sx = null;
+        const ad = v.midAddons[Number(row.getAttribute("data-mid-row"))];
+        if (ad && ad.status === "pending" && dx < -90 && Math.abs(dy) < 60) {
+          ad.status = "deleted";
+          ad._checked = false;
+          emitExam("mistake", { plate: v.plate, msg: "刪除追加項目「" + ad.name + "」" });
+          showToast("已自追加項目移除「" + ad.name + "」");
+          changed();
+        }
+      });
+      row.addEventListener("pointercancel", () => { sx = null; });
+    });
+    $("mid-defer-all").onclick = () => {
+      const selected = v.midAddons.filter((ad) => ad.status === "pending" && ad._checked);
+      if (!selected.length) {
+        showToast(v.midAddons.some((ad) => ad.status === "pending") ? "請先勾選本次不施作的項目" : "目前無待處理的追加項目");
+        return;
+      }
+      selected.forEach((ad) => {
         ad.status = "deferred";
+        ad._checked = false;
         sa.funnel.pitched += 1;
         v.deliveryDeferred.push({
           name: ad.name,
-          riskLevel: "優先處理",
-          lineTiming: "離廠 7 天後 LINE 推播",
+          riskLevel: ad.riskLevel || "優先處理",
+          lineTiming: ad.lineTiming || "離廠 7 天後 LINE 推播",
           phenomenon: ad.techNote || "檢測低於標準",
           impact: ad.impact || "建議盡速回廠更換，確保行車安全。"
         });
-        syncAfterMidDecision();
-        showToast(`已將「${ad.name}」轉待修並帶入交車高風險提醒`);
-        renderWoMidReport(body, v);
-      };
-    });
-    body.querySelectorAll("[data-mid-del]").forEach((b) => {
-      b.onclick = () => {
-        const ad = v.midAddons[Number(b.getAttribute("data-mid-del"))];
-        ad.status = "deleted";
-        emitExam("mistake", { plate: v.plate, msg: `將追加項目「${ad.name}」直接刪除（未轉待修）` });
-        syncAfterMidDecision();
-        showToast(`已自追加項目移除「${ad.name}」`);
-        renderWoMidReport(body, v);
-      };
-    });
+      });
+      showToast("已轉待修：" + selected.map((ad) => ad.name).join("、"));
+      changed();
+    };
     $("mid-sign-btn").onclick = () => {
       v._midSigned = true;
       emitExam("mid_sign", { plate: v.plate });
-      showToast(`${v.plate} 中間報告顧客簽名完成`);
+      showToast(v.plate + " 中間報告顧客簽名完成");
       renderWoMidReport(body, v);
     };
     $("mid-save-btn").onclick = () => {
-      v._midSaved = true;
-      emitExam("mid_save", { plate: v.plate });
-      showToast(`${v.plate} 中間報告已儲存並回傳技師`);
-      renderWoMidReport(body, v);
-    };
-    $("mid-defer-all").onclick = () => {
-      const p = v.midAddons.find((a) => a.status === "pending");
-      if (p) {
-        const btn = body.querySelector("[data-mid-defer]");
-        if (btn) btn.click();
-      } else {
-        showToast("目前無待處理的追加項目");
+      if (!v._midSigned) {
+        showToast("請先請顧客確認並簽名，再儲存中間報告");
+        return;
       }
+      v.midAddons.forEach((ad) => {
+        if (ad.status === "pending") {
+          ad.status = "accepted";
+          ad._checked = false;
+          v.workItems.push({ code: ad.code || "ADDON", name: ad.name, cat: "N", qty: ad.qty || 1, price: ad.price });
+          if (ad.categoryKey) {
+            sa.funnel.pitched += 1;
+            sa.funnel.closed += 1;
+            sa.sixScores[ad.categoryKey] = Math.min(100, (sa.sixScores[ad.categoryKey] || 65) + 4);
+          }
+        }
+      });
+      v._midSaved = true;
+      syncAfterMidDecision();
+      emitExam("mid_save", { plate: v.plate });
+      showToast(v.plate + " 中間報告已儲存，同意的項目已加入工單");
+      renderWoMidReport(body, v);
     };
   }
 
@@ -2543,6 +2570,11 @@
       renderWoDelivery(body, v);
     };
     $("deliv-lock-btn").onclick = () => {
+      if (!state.deliverySignDone[v.id]) {
+        emitExam("mistake", { plate: v.plate, msg: "交車說明尚未簽名就嘗試鎖定結帳" });
+        showToast("請先向顧客說明並請顧客簽名");
+        return;
+      }
       v._deliveryLocked = true;
       v.stage = "ready";
       v.cardColor = "white";

@@ -48,266 +48,233 @@
     return ((state && state.vehicles) || []).find(function (v) { return v.plate === plate; });
   }
 
-  // ===== 5 大關卡、20 個檢查點（共 100 分，80 分及格）=====
+  function flags(s, key) {
+    return (s._examFlags && s._examFlags[key]) || [];
+  }
+  function hasItem(v, code) {
+    return !!(v && v.workItems.some(function (i) { return i.code === code; }));
+  }
+  function addonStatus(v, id) {
+    const ad = v && v.midAddons.find(function (x) { return x.id === id; });
+    return ad ? ad.status : "";
+  }
+  function midDone(v) {
+    return !!(v && v._midSigned && v._midSaved);
+  }
+
   const TASKS = [
     {
       id: "t1",
       num: 1,
-      title: "看板判讀與車歷查詢",
+      title: "開工前查看車輛狀況",
       points: 20,
-      scenario:
-        "早上準備接待前，請先在「SA 管理看板」找出技師已送出追加需求的車輛並點開查看詳細資料；另外，請查詢預約車 TST-1001 的「車輛歷史」，並展開「基本資料」確認車主與車身資訊。",
+      intro: "早上開工前，技師剛送來一台車的追加需求。請找出那台車，打開它的詳細資料看看。這時 TST-1001 的車主也打來電話。",
+      outro: "",
+      scenario: "早上開工前，技師剛送來一台車的追加需求。請找出那台車，打開它的詳細資料看看。這時 TST-1001 的車主也打來電話。 你好，我是 TST-1001 的車主。我想知道之前保養時換過哪些零件。另外，也請幫我核對一下你那邊登記的車主資料、車身號碼和引擎號碼。",
+      voices: [{"who": "TST-1001 車主柯文安", "speech": "你好，我是 TST-1001 的車主。我想知道之前保養時換過哪些零件。另外，也請幫我核對一下你那邊登記的車主資料、車身號碼和引擎號碼。", "tts": "你好，我是 T S T，一、零、零、一的車主。我想知道之前保養時換過哪些零件。另外，也請幫我核對一下你那邊登記的車主資料、車身號碼和引擎號碼。", "audio": "assets/audio/task-1-1.mp3", "gender": "male"}],
       checks: [
         {
           id: "c1_green_card",
           title: "找出技師送出追加需求的車輛並開啟詳細資料",
           points: 6,
           manualPage: "手冊 p.8、p.38",
-          howToFix: "在 SA 管理看板中，綠色卡片代表技師送出追加需求（本題為 TST-1002），點選該卡片即可查看詳細資料。",
-          test: function (s) { return ((s._examFlags && s._examFlags.drawerOpened) || []).includes("TST-1002"); }
+          howToFix: "在 SA 管理看板中，綠色卡片代表技師送出追加需求（本題為 TST-1002）。點選該卡片查看詳細資料。",
+          test: function (s) { return flags(s, "drawerOpened").includes("TST-1002"); }
         },
         {
           id: "c1_hist_view",
-          title: "查詢預約車 TST-1001 的車輛歷史",
+          title: "查詢 TST-1001 過去更換的零件",
           points: 7,
           manualPage: "手冊 p.9、p.19",
-          howToFix: "從左側「車輛歷史」或車牌查詢進入 TST-1001 的車歷頁面，查看週期零件與過往保養紀錄。",
-          test: function (s) { return ((s._examFlags && s._examFlags.historyViewed) || []).includes("TST-1001"); }
+          howToFix: "從左側「車輛歷史」或車牌查詢進入 TST-1001 的車歷頁面，查看週期零件更換紀錄與全部車歷。",
+          test: function (s) { return flags(s, "historyViewed").includes("TST-1001"); }
         },
         {
           id: "c1_hist_basic",
-          title: "在 TST-1001 車輛歷史展開「基本資料」",
+          title: "核對 TST-1001 車主、車身號碼與引擎號碼",
           points: 7,
           manualPage: "手冊 p.19",
-          howToFix: "在 TST-1001 車輛歷史頁面上方點選「基本資料」列展開，確認車主、電話、車身與引擎號碼。",
-          test: function (s) { return ((s._examFlags && s._examFlags.historyBasicOpened) || []).includes("TST-1001"); }
-        }
+          howToFix: "在 TST-1001 車輛歷史頁面上方展開「基本資料」，核對車主、車身號碼與引擎號碼。",
+          test: function (s) { return flags(s, "historyBasicOpened").includes("TST-1001"); }
+        },
       ]
     },
     {
       id: "t2",
       num: 2,
-      title: "入廠接待登記",
+      title: "接待到廠的預約車主",
       points: 20,
-      scenario:
-        "預約車 TST-1001（車主柯文安）已進廠。請幫他完成入廠接待：勾選「預約車已入廠」，依車主需求勾選「洗車」與「舊品確認」，將里程數更新為 60800，顧客需求填寫包含「胎紋」或「後輪」的檢查說明，最後記得暫存資料。",
+      intro: "TST-1001 的車主柯文安請家人先把車送來做定期保養。請接待這台車，記下對方交代的事。",
+      outro: "今天網路不太穩，別讓剛登記的資料遺失。",
+      scenario: "TST-1001 的車主柯文安請家人先把車送來做定期保養。請接待這台車，記下對方交代的事。 你好，我有預約，車號 TST-1001，現在到廠了。現在里程是 60800 公里。下雨天開車，後面兩個輪子感覺有點滑，請幫我檢查，也幫我記下這個問題。車子幫我洗一下，換下來的舊零件要先給我看。 今天網路不太穩，別讓剛登記的資料遺失。",
+      voices: [{"who": "代柯文安送車的家人", "speech": "你好，我有預約，車號 TST-1001，現在到廠了。現在里程是 60800 公里。下雨天開車，後面兩個輪子感覺有點滑，請幫我檢查，也幫我記下這個問題。車子幫我洗一下，換下來的舊零件要先給我看。", "tts": "你好，我有預約，車號 T S T，一、零、零、一，現在到廠了。現在里程是六萬零八百公里。下雨天開車，後面兩個輪子感覺有點滑，請幫我檢查，也幫我記下這個問題。車子幫我洗一下，換下來的舊零件要先給我看。", "audio": "assets/audio/task-2-1.mp3", "gender": "female"}],
       checks: [
         {
           id: "c2_open_intake",
           title: "開啟 TST-1001「入廠接待」頁籤",
           points: 3,
           manualPage: "手冊 p.23",
-          howToFix: "點選 TST-1001 卡片進入「入廠接待」頁籤進行進廠登記。",
-          test: function (s) { return ((s._examFlags && s._examFlags.intakeVisited) || []).includes("TST-1001"); }
+          howToFix: "點選 TST-1001 卡片，進入「入廠接待」頁籤登記。",
+          test: function (s) { return flags(s, "intakeVisited").includes("TST-1001"); }
         },
         {
           id: "c2_booked_in",
-          title: "勾選「預約車已入廠」",
+          title: "登記 TST-1001 預約車已到廠",
           points: 5,
           manualPage: "手冊 p.24",
-          howToFix: "預約車進廠接待時，務必勾選顧客註記中的「預約車已入廠」。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v.notesChecked.includes("預約車已入廠"));
-          }
+          howToFix: "預約車到廠時，在「入廠接待」勾選「預約車已入廠」。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v.notesChecked.includes("預約車已入廠")); }
         },
         {
           id: "c2_notes",
-          title: "依情境勾選「洗車」與「舊品確認」",
+          title: "記錄洗車及舊零件先給顧客看",
           points: 4,
           manualPage: "手冊 p.24",
-          howToFix: "在入廠接待的顧客註記區，將車主交代的「洗車」與「舊品確認」兩項都打勾。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v.notesChecked.includes("洗車") && v.notesChecked.includes("舊品確認"));
-          }
+          howToFix: "在「入廠接待」的顧客註記勾選「洗車」與「舊品確認」。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v.notesChecked.includes("洗車") && v.notesChecked.includes("舊品確認")); }
         },
         {
           id: "c2_mileage_req",
-          title: "更新里程為 60800 並記錄後輪胎紋檢查需求",
+          title: "記錄目前里程與顧客反映的問題",
           points: 4,
           manualPage: "手冊 p.24",
-          howToFix: "將里程數欄位改為 60800，並在顧客需求欄位填入包含「胎紋」或「後輪」的檢查說明。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && Number(v.mileage) === 60800 && /胎紋|後輪/.test(v.customerRequest || ""));
-          }
+          howToFix: "在「入廠接待」將里程數改為 60800，並在「顧客需求」寫下雨天後輪會滑、需要檢查輪胎。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && Number(v.mileage) === 60800 && /胎|輪/.test(v.customerRequest || "")); }
         },
         {
           id: "c2_save_intake",
-          title: "暫存入廠接待資料",
+          title: "避免網路不穩時遺失入廠接待資料",
           points: 4,
           manualPage: "手冊 p.24",
-          howToFix: "登記完成後點選左下角「暫存資料」，避免資料遺失並更新車輛狀態。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v._intakeSaved);
-          }
-        }
+          howToFix: "網路不穩時，在「入廠接待」登記完成後按左下角「暫存資料」，避免資料遺失。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v._intakeSaved); }
+        },
       ]
     },
     {
       id: "t3",
       num: 3,
-      title: "工單開立與商品加入",
+      title: "準備本次保養項目",
       points: 20,
-      scenario:
-        "接著維護 TST-1001 的工單：請在「工單開立」帶出定保週期的自動推薦項目，並透過「商品型錄」或「服務項目」再匯入至少 1 項額外商品／套餐到工單，最後暫存工單內容（注意不可誤刪主定保項目）。",
+      intro: "TST-1001 這次要做 6 萬公里定期保養，工單目前還沒有項目。請用最快的方式，一次帶入定保套餐和週期性零件，再加上車主想做的項目。",
+      outro: "",
+      scenario: "TST-1001 這次要做 6 萬公里定期保養，工單目前還沒有項目。請用最快的方式，一次帶入定保套餐和週期性零件，再加上車主想做的項目。 除了這次的定期保養，我還想加做「AIR CARE 蒸發器清潔套餐」，最近冷氣有點味道。也幫我加一個免費的安全健診吧。",
+      voices: [{"who": "TST-1001 車主柯文安", "speech": "除了這次的定期保養，我還想加做「AIR CARE 蒸發器清潔套餐」，最近冷氣有點味道。也幫我加一個免費的安全健診吧。", "tts": "除了這次的定期保養，我還想加做 AIR CARE 蒸發器清潔套餐，最近冷氣有點味道。也幫我加一個免費的安全健診吧。", "audio": "assets/audio/task-3-1.mp3", "gender": "male"}],
       checks: [
         {
           id: "c3_auto_rec",
-          title: "使用「自動推薦」帶入定保週期項目",
+          title: "一次帶入定保套餐與週期性零件",
           points: 7,
           manualPage: "手冊 p.29",
-          howToFix: "在工單開立快捷鍵區點選「自動推薦」，一鍵帶出定保週期性零件項目。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v._autoRecommended && v.workItems.some(function (i) { return i.code === "AUTO-01"; }));
-          }
+          howToFix: "在 TST-1001「工單開立」上方按「自動推薦」，一次帶入定保套餐與週期性零件，並保留這些項目。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v._autoRecommended && ["HSWL01","111T0W16","90915-YZZ","08823-80012"].every(function (c) { return hasItem(v, c); })); }
         },
         {
           id: "c3_import_extra",
-          title: "從「商品型錄」或「服務項目」匯入至少 1 項商品至工單",
+          title: "將 AIR CARE 蒸發器清潔套餐加入工單",
           points: 7,
-          manualPage: "手冊 p.32、p.34",
-          howToFix: "點選工單右上角「商品型錄」或「服務項目」，勾選／加入商品後按「匯出到工單」或「匯入」。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            const baseCodes = ["HSWL01", "111T0W16", "90915-YZZ", "AUTO-01"];
-            return !!(v && v._extraItemImported && v.workItems.some(function (i) { return !baseCodes.includes(i.code); }));
-          }
+          manualPage: "手冊 p.34",
+          howToFix: "在 TST-1001「工單開立」開啟「商品型錄」，加入「AIR CARE 蒸發器清潔套餐」，再按「匯出到工單」。",
+          test: function (s) { return hasItem(findVehicle(s, "TST-1001"), "SET812"); }
         },
         {
-          id: "c3_save_order",
-          title: "保留主定保項目並暫存工單內容",
+          id: "c3_safety",
+          title: "將免費安全健診加入工單",
           points: 6,
-          manualPage: "手冊 p.28–29",
-          howToFix: "確認 T60 定保主項目 (HSWL01) 仍在工單中，並點選右下角「暫存資料」。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v._orderSaved && v.workItems.some(function (i) { return i.code === "HSWL01"; }));
-          }
-        }
+          manualPage: "手冊 p.29",
+          howToFix: "在 TST-1001「工單開立」上方按「安全健診」，即可加入免費安全健診。",
+          test: function (s) { return hasItem(findVehicle(s, "TST-1001"), "HTE031"); }
+        },
       ]
     },
     {
       id: "t4",
       num: 4,
-      title: "費用說明與工單確認派工",
+      title: "說明保養費用並確認內容",
       points: 20,
-      scenario:
-        "工單維護完成後，請在 TST-1001 的「費用說明」點選至少 1 個檢查分區向顧客說明檢查項目；接著切換到「工單確認」，將預交時間設定為 17:00，完成「顧客簽名」並「儲存」派工。",
+      intro: "TST-1001 這次要做的保養項目都已列出。請向車主說明，並完成開工前的工單確認。",
+      outro: "",
+      scenario: "TST-1001 這次要做的保養項目都已列出。請向車主說明，並完成開工前的工單確認。 請跟我說一下這次的費用，我想看看輪胎會檢查哪些地方。我下午 17:00 來取車。內容沒問題，這張保養單就可以定下來了。",
+      voices: [{"who": "TST-1001 車主柯文安", "speech": "請跟我說一下這次的費用，我想看看輪胎會檢查哪些地方。我下午 17:00 來取車。內容沒問題，這張保養單就可以定下來了。", "tts": "請跟我說一下這次的費用，我想看看輪胎會檢查哪些地方。我下午五點來取車。內容沒問題，這張保養單就可以定下來了。", "audio": "assets/audio/task-4-1.mp3", "gender": "male"}],
       checks: [
         {
           id: "c4_cost_zone",
-          title: "在「費用說明」點選任一檢查分區出示檢查項目",
+          title: "向顧客說明輪胎檢查項目",
           points: 5,
           manualPage: "手冊 p.35",
-          howToFix: "切換至「費用說明」頁籤，點選車圖周圍任一分區方塊（如輪胎、引擎室等）向顧客說明檢查項目。",
-          test: function (s) {
-            const clicked = s._examFlags && s._examFlags.costZonesClicked && s._examFlags.costZonesClicked["TST-1001"];
-            return !!(clicked && clicked.length > 0);
-          }
+          howToFix: "在 TST-1001「費用說明」點選輪胎分區，出示輪胎的檢查項目。",
+          test: function (s) { var clicked = s._examFlags && s._examFlags.costZonesClicked && s._examFlags.costZonesClicked["TST-1001"]; return !!(clicked && clicked.includes("tire")); }
         },
         {
           id: "c4_eta",
-          title: "在「工單確認」將預交時間設定為 17:00",
+          title: "設定取車時間為 17:00",
           points: 5,
           manualPage: "手冊 p.36",
-          howToFix: "在「工單確認」頁籤的預交時間欄位將時間調整為 17:00。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v.etaTime === "17:00");
-          }
+          howToFix: "在「工單確認」將預交時間設定為 17:00。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v.etaTime === "17:00"); }
         },
         {
           id: "c4_sign",
-          title: "完成「工單確認」顧客簽名",
+          title: "取得顧客同意保養內容的簽名",
           points: 5,
           manualPage: "手冊 p.36",
-          howToFix: "在「工單確認」點選「顧客簽名」，簽名後按「確認簽名並派工」。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v.signed);
-          }
+          howToFix: "在「工單確認」按「顧客簽名」，請顧客簽名後按「確認簽名」。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v.signed); }
         },
         {
           id: "c4_dispatch",
-          title: "完成工單儲存與派工（車輛進度轉為保修）",
+          title: "儲存已確認的工單",
           points: 5,
-          manualPage: "手冊 p.8、p.36",
-          howToFix: "簽名完成並按「儲存」或「確認簽名並派工」，讓車輛從等候接待轉入保修階段。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1001");
-            return !!(v && v._confirmSaved && v.stage === "service");
-          }
-        }
+          manualPage: "手冊 p.36",
+          howToFix: "設定取車時間並請顧客簽名後，另按「工單確認」的「儲存」。",
+          test: function (s) { var v = findVehicle(s, "TST-1001"); return !!(v && v._confirmSaved && v._confirmSnapshot && v._confirmSnapshot.signed && v._confirmSnapshot.etaTime === v.etaTime); }
+        },
       ]
     },
     {
       id: "t5",
       num: 5,
-      title: "中間報告追加與交車說明",
+      title: "追加項目與交車",
       points: 20,
-      scenario:
-        "保修中的 TST-1002 有 2 項技師追加需求：顧客同意更換「後輪輪胎」，但「輔助電瓶」本次先不換、請改為「轉待修」，確認後完成中間報告「顧客簽名」並「儲存」。最後，請開啟待交車 TST-1008 的「交車說明」，完成「顧客簽名」並按「桌邊結帳鎖定」。",
+      intro: "TST-1002 正在保修，技師建議更換後輪輪胎和輔助電瓶。請依車主的決定處理，讓技師收到結果。另外，TST-1008 已經完工，車主來取車了。",
+      outro: "",
+      scenario: "TST-1002 正在保修，技師建議更換後輪輪胎和輔助電瓶。請依車主的決定處理，讓技師收到結果。另外，TST-1008 已經完工，車主來取車了。 我是 TST-1002 的車主，後輪的兩條輪胎今天一起換吧。輔助電瓶這次先不換，下次回來再處理，請幫我留下這個項目的紀錄。 你好，我是 TST-1008 的車主，我來取車了。請跟我說明今天做了哪些保養，說明完我就要在這裡結帳。",
+      voices: [{"who": "TST-1002 車主何柏宇", "speech": "我是 TST-1002 的車主，後輪的兩條輪胎今天一起換吧。輔助電瓶這次先不換，下次回來再處理，請幫我留下這個項目的紀錄。", "tts": "我是 T S T，一、零、零、二的車主，後輪的兩條輪胎今天一起換吧。輔助電瓶這次先不換，下次回來再處理，請幫我留下這個項目的紀錄。", "audio": "assets/audio/task-5-1.mp3", "gender": "male"}, {"who": "TST-1008 車主方若晴", "speech": "你好，我是 TST-1008 的車主，我來取車了。請跟我說明今天做了哪些保養，說明完我就要在這裡結帳。", "tts": "你好，我是 T S T，一、零、零、八的車主，我來取車了。請跟我說明今天做了哪些保養，說明完我就要在這裡結帳。", "audio": "assets/audio/task-5-2.mp3", "gender": "female"}],
       checks: [
         {
           id: "c5_mid_approve",
-          title: "TST-1002 中間報告將「後輪輪胎」按「同意追加」",
-          points: 4,
+          title: "TST-1002 將顧客同意的後輪輪胎加入工單",
+          points: 5,
           manualPage: "手冊 p.38–39",
-          howToFix: "進入 TST-1002「中間報告」，針對後輪輪胎追加項目點選「同意追加」。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1002");
-            const tire = v && v.midAddons.find(function (a) { return a.id === "m-02-1"; });
-            return !!(tire && tire.status === "accepted");
-          }
+          howToFix: "在 TST-1002「中間報告」保留後輪輪胎。處理完不換的項目後，請顧客簽名，再按「儲存」，留在清單中的項目就會加入工單。",
+          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!(midDone(v) && addonStatus(v, "m-02-1") === "accepted"); }
         },
         {
           id: "c5_mid_defer",
-          title: "TST-1002 中間報告將「輔助電瓶」按「轉待修」",
-          points: 4,
+          title: "TST-1002 保留輔助電瓶，留待下次處理",
+          points: 5,
           manualPage: "手冊 p.39",
-          howToFix: "顧客本次不施作的輔助電瓶應按「轉待修」（不要直接刪除），以便後續 LINE 追蹤提醒。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1002");
-            const bat = v && v.midAddons.find(function (a) { return a.id === "m-02-2"; });
-            return !!(bat && bat.status === "deferred");
-          }
-        },
-        {
-          id: "c5_mid_sign_save",
-          title: "TST-1002 中間報告完成「顧客簽名」並「儲存」",
-          points: 4,
-          manualPage: "手冊 p.39",
-          howToFix: "確認追加與總金額後，點選中間報告下方「顧客簽名」並按「儲存」回傳技師。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1002");
-            return !!(v && v._midSigned && v._midSaved);
-          }
+          howToFix: "在 TST-1002「中間報告」勾選輔助電瓶，按右上角「轉待修」，再請顧客簽名並儲存。",
+          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!(midDone(v) && addonStatus(v, "m-02-2") === "deferred"); }
         },
         {
           id: "c5_deliv_sign",
-          title: "待交車 TST-1008「交車說明」完成「顧客簽名」",
-          points: 4,
-          manualPage: "手冊 p.41–42",
-          howToFix: "從看板待交區點選 TST-1008 進入「交車說明」，點選下方紅色列「顧客簽名」。",
+          title: "向 TST-1008 車主說明保養內容並取得簽名",
+          points: 5,
+          manualPage: "手冊 p.42",
+          howToFix: "在 TST-1008「交車說明」向顧客說明本次作業，再按紅色金額列上的「顧客簽名」。",
           test: function (s) { return !!(s.deliverySignDone && s.deliverySignDone["v-08"]); }
         },
         {
           id: "c5_deliv_lock",
-          title: "待交車 TST-1008「交車說明」按下「桌邊結帳鎖定」",
-          points: 4,
-          manualPage: "手冊 p.42–44",
-          howToFix: "完成交車說明與簽名後，點選右下角「桌邊結帳鎖定」進入結帳程序。",
-          test: function (s) {
-            const v = findVehicle(s, "TST-1008");
-            return !!(v && v._deliveryLocked);
-          }
-        }
+          title: "TST-1008 顧客簽名後進行桌邊結帳",
+          points: 5,
+          manualPage: "手冊 p.42",
+          howToFix: "顧客完成交車說明的簽名後，按右下角「桌邊結帳鎖定」。",
+          test: function (s) { var v = findVehicle(s, "TST-1008"); return !!(v && v._deliveryLocked && s.deliverySignDone && s.deliverySignDone["v-08"]); }
+        },
       ]
-    }
+    },
   ];
 
   // ===== 成績紀錄 localStorage（安全 try/catch）=====
@@ -392,9 +359,10 @@
   function pushTrail(action, kind, screenOverride) {
     if (exam.mode !== "running") return;
     const now = Date.now();
-    const elapsedMs = now - exam.startedAt;
-    const deltaMs = exam.lastTrailAt ? now - exam.lastTrailAt : 0;
-    exam.lastTrailAt = now;
+    const elapsedMs = exam.pausedAt ? Math.max(0, exam.pausedAt - exam.startedAt) : now - exam.startedAt;
+    const trailNow = exam.pausedAt || now;
+    const deltaMs = exam.lastTrailAt ? Math.max(0, trailNow - exam.lastTrailAt) : 0;
+    exam.lastTrailAt = trailNow;
     const entry = {
       elapsedMs: elapsedMs,
       deltaMs: deltaMs,
@@ -436,7 +404,7 @@
     const target = e.target;
     if (!target || target.closest("#exam-root")) return;
     if (target.type === "checkbox") {
-      const lbl = target.getAttribute("data-note-cb") || target.getAttribute("data-pkg") || describeElement(target.closest("label")) || "核取方塊";
+      const lbl = target.getAttribute("data-note-cb") || target.getAttribute("aria-label") || target.getAttribute("data-pkg") || describeElement(target.closest("label")) || "核取方塊";
       pushTrail((target.checked ? "勾選" : "取消勾選") + "「" + lbl + "」", "input");
     } else if (target.tagName === "SELECT") {
       const field = target.closest(".sra-field");
@@ -491,9 +459,9 @@
     } else if (type === "cost_zone") {
       pushTrail("在費用說明點選檢查分區（" + detail.zone + "）", "milestone");
     } else if (type === "confirm_sign") {
-      pushTrail("完成 " + detail.plate + " 工單確認顧客簽名並派工", "milestone");
+      pushTrail("完成 " + detail.plate + " 工單確認顧客簽名", "milestone");
     } else if (type === "confirm_save") {
-      pushTrail("儲存並派工 " + detail.plate + " 工單", "milestone");
+      pushTrail("儲存 " + detail.plate + " 工單", "milestone");
     } else if (type === "mid_sign") {
       pushTrail("完成 " + detail.plate + " 中間報告顧客簽名", "milestone");
     } else if (type === "mid_save") {
@@ -545,7 +513,7 @@
       });
     });
 
-    const elapsedSec = Math.max(1, Math.round((Date.now() - exam.startedAt) / 1000));
+    const elapsedSec = Math.max(1, Math.round(elapsedMs() / 1000));
     return {
       id: "rec_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
       trainee: exam.trainee,
@@ -561,10 +529,13 @@
 
   // ===== 考核流程控制 =====
   function startExam(traineeName) {
+    stopVoice();
     exam.trainee = traineeName.trim();
     exam.mode = "running";
     exam.taskIdx = 0;
     exam.dockCollapsed = false;
+    exam.pausedAt = 0;
+    exam.scenarioOpen = false;
     exam.startedAt = Date.now();
     exam.lastTrailAt = exam.startedAt;
     exam.trail = [];
@@ -572,11 +543,15 @@
     lastNavKey = "";
 
     document.body.classList.add("exam-active");
+    const oldToast = document.getElementById("toast");
+    if (oldToast) oldToast.classList.add("hidden");
 
     window.SW_APP.resetStateForExam(function (s) {
       const v1 = findVehicle(s, "TST-1001");
       if (v1) {
         v1.notesChecked = [];
+        v1._recommendedItems = v1.workItems.map(function (it) { return Object.assign({}, it); });
+        v1.workItems = [];
         v1.mileage = 60000;
         v1.customerRequest = "";
         v1.etaTime = "16:30";
@@ -589,7 +564,7 @@
 
     pushTrail("開始課後考核（學員：" + exam.trainee + "）", "milestone", "SA 管理看板");
     startTimer();
-    renderExamUi();
+    openScenario(false);
   }
 
   function startTimer() {
@@ -597,7 +572,7 @@
     exam.timerId = setInterval(function () {
       const el = document.getElementById("exam-timer-val");
       if (el && exam.mode === "running") {
-        el.textContent = fmtDuration((Date.now() - exam.startedAt) / 1000);
+        el.textContent = fmtDuration(elapsedMs() / 1000);
       }
     }, 1000);
   }
@@ -611,6 +586,9 @@
 
   function finishExam() {
     stopTimer();
+    stopVoice();
+    resumeTimer();
+    exam.scenarioOpen = false;
     pushTrail("點選「交卷」結束測驗", "milestone");
     const rec = evaluateExam();
     const list = loadRecords();
@@ -624,6 +602,9 @@
 
   function exitToFreePlay() {
     stopTimer();
+    stopVoice();
+    exam.scenarioOpen = false;
+    exam.pausedAt = 0;
     exam.mode = "idle";
     exam.viewingRecord = null;
     document.body.classList.remove("exam-active");
@@ -665,8 +646,225 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  // ===== 情境彈窗與顧客語音 =====
+  let speechToken = 0;
+  let currentAudio = null;
+  let speechUtterances = [];
+
+  function elapsedMs() {
+    if (!exam.startedAt) return 0;
+    const end = exam.pausedAt || Date.now();
+    return Math.max(0, end - exam.startedAt);
+  }
+
+  function voiceStatus(msg) {
+    const el = document.getElementById("exam-voice-status");
+    if (el) el.textContent = msg;
+    const play = document.getElementById("exam-voice-play");
+    if (play && exam.voicePlayed) play.textContent = "▶ 重播";
+  }
+
+  function stopVoice() {
+    speechToken += 1;
+    if (currentAudio) {
+      try {
+        currentAudio.onended = null;
+        currentAudio.onerror = null;
+        currentAudio.pause();
+        currentAudio.currentTime = 0;
+      } catch (_) {}
+    }
+    if ("speechSynthesis" in window) {
+      try {
+        speechUtterances.forEach(function (u) { u.onend = null; u.onerror = null; });
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending || speechUtterances.length) {
+          window.speechSynthesis.cancel();
+        }
+      } catch (_) {}
+    }
+    speechUtterances = [];
+    voiceStatus("");
+  }
+
+  function playVoice() {
+    stopVoice();
+    if (!exam.scenarioOpen || exam.mode !== "running") return;
+    const token = speechToken;
+    const list = TASKS[exam.taskIdx].voices;
+    exam.voicePlayed = true;
+
+    function active() {
+      return token === speechToken && exam.scenarioOpen && exam.mode === "running";
+    }
+    function done() {
+      if (!active()) return;
+      voiceStatus("");
+    }
+    function play(index) {
+      if (!active()) return;
+      if (index >= list.length) { done(); return; }
+      const item = list[index];
+      let usedFallback = false;
+      let advanced = false;
+
+      function next() {
+        if (!active() || advanced) return;
+        advanced = true;
+        play(index + 1);
+      }
+
+      function fallback() {
+        if (!active() || usedFallback || advanced) return;
+        usedFallback = true;
+        if (currentAudio) {
+          currentAudio.onended = null;
+          currentAudio.onerror = null;
+          try { currentAudio.pause(); } catch (_) {}
+        }
+        if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
+          voiceStatus("這台裝置無法播放語音，請直接閱讀情境文字。");
+          return;
+        }
+        try {
+          const u = new window.SpeechSynthesisUtterance(item.tts || item.speech);
+          u.lang = "zh-TW";
+          const voices = window.speechSynthesis.getVoices() || [];
+          const tw = voices.filter(function (v) {
+            return String(v.lang || "").replace("_", "-").toLowerCase() === "zh-tw";
+          });
+          const wantFemale = item.gender === "female";
+          const chosen = tw.find(function (v) {
+            const female = /female|mei-?jia|hsiao|美佳|yating|婷/i.test(v.name);
+            return tw.length > 1 && female === wantFemale;
+          }) || tw[0];
+          if (chosen) u.voice = chosen;
+          u.pitch = wantFemale ? 1.1 : 0.9;
+          u.onend = next;
+          u.onerror = function () {
+            if (active()) voiceStatus("語音無法播放，請直接閱讀情境文字。");
+          };
+          speechUtterances.push(u);
+          voiceStatus("正在播放：" + item.who);
+          window.speechSynthesis.speak(u);
+        } catch (_) {
+          voiceStatus("語音無法播放，請直接閱讀情境文字。");
+        }
+      }
+
+      if (!item.audio || typeof window.Audio !== "function") {
+        fallback();
+        return;
+      }
+      try {
+        if (!currentAudio) currentAudio = new window.Audio();
+        const audio = currentAudio;
+        const embedded = window.SW_EXAM_AUDIO;
+        const src = embedded ? embedded[item.audio] : item.audio;
+        if (!src) { fallback(); return; }
+        audio.src = src;
+        audio.onended = next;
+        audio.onerror = fallback;
+        voiceStatus("正在播放：" + item.who);
+        const promise = audio.play();
+        if (promise && typeof promise.catch === "function") {
+          promise.catch(function (err) {
+            if (!active()) return;
+            if (err && err.name === "NotAllowedError") {
+              // Autoplay can be blocked by the browser; native speech may still work.
+              fallback();
+            } else {
+              fallback();
+            }
+          });
+        }
+      } catch (_) {
+        fallback();
+      }
+    }
+    play(0);
+  }
+
+  function openScenario(reopen) {
+    stopVoice();
+    if (!exam.pausedAt) exam.pausedAt = Date.now();
+    exam.scenarioOpen = true;
+    exam.voicePlayed = false;
+    if (reopen) pushTrail("重看第 " + (exam.taskIdx + 1) + " 題情境", "nav");
+    renderExamUi();
+    const start = document.getElementById("exam-scenario-start");
+    if (start) start.focus({ preventScroll: true });
+    playVoice();
+  }
+
+  function resumeTimer() {
+    if (exam.pausedAt) {
+      const paused = Date.now() - exam.pausedAt;
+      // Shift the start point so all recorded times exclude paused reading time.
+      exam.startedAt += paused;
+      exam.lastTrailAt += paused;
+      exam.pausedAt = 0;
+    }
+  }
+
+  function closeScenario() {
+    stopVoice();
+    resumeTimer();
+    exam.scenarioOpen = false;
+    renderExamUi();
+    const replay = document.getElementById("exam-review-scenario");
+    if (replay) replay.focus({ preventScroll: true });
+  }
+
+  function goToTask(idx) {
+    if (idx < 0 || idx >= TASKS.length || idx === exam.taskIdx) return;
+    exam.taskIdx = idx;
+    pushTrail("切換題目至第 " + (exam.taskIdx + 1) + " 題", "nav");
+    openScenario(false);
+  }
+
+  function scenarioHtml(t) {
+    if (!exam.scenarioOpen || exam.mode !== "running") return "";
+    return '<div class="exam-overlay exam-scenario-overlay" id="exam-scenario-overlay">' +
+      '<div class="exam-scenario" role="dialog" aria-modal="true" aria-labelledby="exam-scenario-title">' +
+        '<div class="exam-scenario-num">第 ' + t.num + ' / ' + TASKS.length + ' 題・' + t.points + ' 分</div>' +
+        '<h2 id="exam-scenario-title">' + esc(t.title) + '</h2>' +
+        '<p class="exam-scenario-intro">' + esc(t.intro) + '</p>' +
+        t.voices.map(function (v) {
+          return '<div class="exam-customer"><div class="exam-customer-who">' + esc(v.who) + '</div>' +
+            '<div class="exam-customer-speech">「' + esc(v.speech) + '」</div></div>';
+        }).join("") +
+        (t.outro ? '<p class="exam-scenario-intro">' + esc(t.outro) + '</p>' : "") +
+        '<div class="exam-voice-controls">' +
+          '<button class="exam-btn" id="exam-voice-play">▶ 播放</button>' +
+          '<button class="exam-btn" id="exam-voice-stop">■ 停止</button>' +
+          '<span id="exam-voice-status" role="status"></span>' +
+          '<span class="exam-pause-note">計時暫停中</span>' +
+        '</div>' +
+        '<div class="exam-scenario-footer"><button class="exam-btn is-primary" id="exam-scenario-start">開始操作</button></div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (!exam.scenarioOpen || exam.mode !== "running") return;
+    const modal = document.getElementById("exam-scenario-overlay");
+    if (!modal || e.key !== "Tab") return;
+    const buttons = Array.from(modal.querySelectorAll("button:not([disabled])"));
+    if (!buttons.length) return;
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
+  });
+
+  window.addEventListener("pagehide", stopVoice);
+
   // ===== UI 繪製 =====
   function renderExamUi() {
+    const appEl = document.getElementById("app");
+    if (appEl) appEl.inert = !!(exam.scenarioOpen && exam.mode === "running");
     const root = document.getElementById("exam-root");
     if (!root) return;
 
@@ -681,12 +879,12 @@
         '<div class="exam-overlay" id="exam-start-overlay">' +
           '<div class="exam-modal">' +
             '<h2>課後考核｜SW 專員版操作測驗</h2>' +
-            '<p class="exam-sub">請依課堂所學直接操作系統，系統會記錄完整操作軌跡，交卷後自動計分並整理沒做到的步驟。</p>' +
+            '<p class="exam-sub">請扮演服務專員，依課堂所學處理顧客的需求。交卷後會顯示分數和沒做到的地方。</p>' +
             '<div class="exam-rule-box">' +
               '<strong>測驗說明</strong>' +
               '<ul>' +
-                '<li>共 5 個情境關卡、20 個檢查點，滿分 100 分，80 分以上及格。</li>' +
-                '<li>考核開始會自動重設為全新工單狀態，並隱藏戰情室與小抄輔助。</li>' +
+                '<li>共 5 個顧客情境，滿分 100 分，80 分以上及格。</li><li>每題開始會跳出情境並播放顧客語音。作答中可按「重看情境」再看一次，此時會暫停計時。</li>' +
+                '<li>開始考核時會重設練習資料。</li>' +
                 '<li>成績與操作紀錄僅儲存在本機瀏覽器。</li>' +
               '</ul>' +
             '</div>' +
@@ -723,43 +921,20 @@
 
     if (exam.mode === "running" || exam.mode === "confirmSubmit") {
       const t = TASKS[exam.taskIdx];
-      const elapsed = fmtDuration((Date.now() - exam.startedAt) / 1000);
-      const dotsHtml = TASKS.map(function (tk, idx) {
-        const cls = idx === exam.taskIdx ? "is-current" : (idx < exam.taskIdx ? "is-past" : "");
-        return '<button class="exam-step-dot ' + cls + '" data-jump-task="' + idx + '" title="第 ' + tk.num + ' 題：' + esc(tk.title) + '"></button>';
-      }).join("");
-
-      const dockHtml = exam.dockCollapsed
-        ? '<div class="exam-dock is-collapsed" id="exam-dock">' +
-            '<div class="exam-dock-head">' +
-              '<div class="exam-dock-title">' +
-                '<span>考核第 ' + t.num + '/' + TASKS.length + ' 題</span>' +
-                '<span class="exam-dock-timer" id="exam-timer-val">' + elapsed + '</span>' +
-              '</div>' +
-              '<button class="exam-dock-toggle" id="exam-dock-toggle">展開題目</button>' +
-            '</div>' +
-          '</div>'
-        : '<div class="exam-dock" id="exam-dock">' +
-            '<div class="exam-dock-head">' +
-              '<div class="exam-dock-title">' +
-                '<span>課後考核｜' + esc(exam.trainee) + '</span>' +
-                '<span class="exam-dock-timer" id="exam-timer-val">' + elapsed + '</span>' +
-              '</div>' +
-              '<button class="exam-dock-toggle" id="exam-dock-toggle">收合</button>' +
-            '</div>' +
-            '<div class="exam-dock-body">' +
-              '<div class="exam-dock-progress">' + dotsHtml + '</div>' +
-              '<div class="exam-task-heading">第 ' + t.num + '/' + TASKS.length + ' 題：' + esc(t.title) + '（' + t.points + ' 分）</div>' +
-              '<div class="exam-task-desc">' + esc(t.scenario) + '</div>' +
-              '<div class="exam-dock-actions">' +
-                '<div style="display:flex;gap:6px;">' +
-                  '<button class="exam-btn" id="exam-prev-task"' + (exam.taskIdx === 0 ? " disabled" : "") + '>上一題</button>' +
-                  '<button class="exam-btn is-primary" id="exam-next-task"' + (exam.taskIdx === TASKS.length - 1 ? " disabled" : "") + '>下一題</button>' +
-                '</div>' +
-                '<button class="exam-btn is-danger" id="exam-submit-btn">交卷</button>' +
-              '</div>' +
-            '</div>' +
-          '</div>';
+      const elapsed = fmtDuration(elapsedMs() / 1000);
+      const dockHtml =
+        '<div class="exam-dock" id="exam-dock">' +
+          '<div class="exam-dock-title">' +
+            '<span class="exam-task-heading">第 ' + t.num + '/' + TASKS.length + ' 題：' + esc(t.title) + '</span>' +
+            '<span class="exam-dock-timer" id="exam-timer-val">' + elapsed + '</span>' +
+          '</div>' +
+          '<div class="exam-dock-actions">' +
+            '<button class="exam-btn" id="exam-prev-task"' + (exam.taskIdx === 0 ? " disabled" : "") + '>上一題</button>' +
+            '<button class="exam-btn is-review" id="exam-review-scenario">重看情境</button>' +
+            '<button class="exam-btn" id="exam-next-task"' + (exam.taskIdx === TASKS.length - 1 ? " disabled" : "") + '>下一題</button>' +
+            '<button class="exam-btn is-danger" id="exam-submit-btn">交卷</button>' +
+          '</div>' +
+        '</div>';
 
       const confirmHtml = exam.mode === "confirmSubmit"
         ? '<div class="exam-overlay" id="exam-confirm-overlay">' +
@@ -774,38 +949,26 @@
           '</div>'
         : "";
 
-      root.innerHTML = dockHtml + confirmHtml;
+      root.innerHTML = dockHtml + confirmHtml + scenarioHtml(t);
 
-      document.getElementById("exam-dock-toggle").onclick = function () {
-        exam.dockCollapsed = !exam.dockCollapsed;
+      document.getElementById("exam-prev-task").onclick = function () { goToTask(exam.taskIdx - 1); };
+      document.getElementById("exam-next-task").onclick = function () { goToTask(exam.taskIdx + 1); };
+      document.getElementById("exam-review-scenario").onclick = function () { openScenario(true); };
+      document.getElementById("exam-submit-btn").onclick = function () {
+        stopVoice();
+        exam.mode = "confirmSubmit";
         renderExamUi();
       };
-      if (!exam.dockCollapsed) {
-        document.getElementById("exam-prev-task").onclick = function () {
-          if (exam.taskIdx > 0) {
-            exam.taskIdx -= 1;
-            pushTrail("切換題目至第 " + (exam.taskIdx + 1) + " 題", "nav");
-            renderExamUi();
-          }
+      if (exam.scenarioOpen && exam.mode === "running") {
+        document.getElementById("exam-scenario-start").onclick = closeScenario;
+        document.getElementById("exam-voice-play").onclick = function () {
+          pushTrail(exam.voicePlayed ? "重播顧客語音" : "播放顧客語音", "click");
+          playVoice();
         };
-        document.getElementById("exam-next-task").onclick = function () {
-          if (exam.taskIdx < TASKS.length - 1) {
-            exam.taskIdx += 1;
-            pushTrail("切換題目至第 " + (exam.taskIdx + 1) + " 題", "nav");
-            renderExamUi();
-          }
+        document.getElementById("exam-voice-stop").onclick = function () {
+          stopVoice();
+          voiceStatus("已停止播放");
         };
-        document.getElementById("exam-submit-btn").onclick = function () {
-          exam.mode = "confirmSubmit";
-          renderExamUi();
-        };
-        root.querySelectorAll("[data-jump-task]").forEach(function (btn) {
-          btn.onclick = function () {
-            exam.taskIdx = Number(btn.getAttribute("data-jump-task"));
-            pushTrail("切換題目至第 " + (exam.taskIdx + 1) + " 題", "nav");
-            renderExamUi();
-          };
-        });
       }
       if (exam.mode === "confirmSubmit") {
         document.getElementById("exam-cancel-submit").onclick = function () {
@@ -823,7 +986,7 @@
       const missed = r.missed || [];
 
       const missedHtml = missed.length === 0
-        ? '<div style="font-size:15px;font-weight:700;color:#047857;">恭喜！本次考核 20 個檢查點全數正確完成，流程完全符合手冊規範。</div>'
+        ? '<div style="font-size:15px;font-weight:700;color:#047857;">恭喜！本次考核全數正確完成。</div>'
         : '<div class="exam-missed-list">' + missed.map(function (m) {
             return (
               '<div class="exam-missed-item">' +
