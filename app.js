@@ -520,8 +520,8 @@
         '<table class="sw-table">' +
           '<thead><tr><th>工單號碼</th><th>車號</th><th>專員</th><th>作業類別</th><th>預交達成</th></tr></thead>' +
           "<tbody>" +
-            "<tr><td>1561313</td><td>APV-2738</td><td>陳志豪</td><td>EM 5萬定保</td><td style='color:#16A34A;font-weight:800;'>準時（42 分）</td></tr>" +
-            "<tr><td>1561204</td><td>BML-3736</td><td>林雅婷</td><td>EM 3萬定保</td><td style='color:#16A34A;font-weight:800;'>準時（39 分）</td></tr>" +
+            "<tr><td>1561313</td><td>APV-2738</td><td>服務專員陳培愷</td><td>EM 5萬定保</td><td style='color:#16A34A;font-weight:800;'>準時（42 分）</td></tr>" +
+            "<tr><td>1561204</td><td>BML-3736</td><td>服務專員林雅婷</td><td>EM 3萬定保</td><td style='color:#16A34A;font-weight:800;'>準時（39 分）</td></tr>" +
           "</tbody></table>";
     }
 
@@ -1407,9 +1407,9 @@
             '<table class="sw-table">' +
               "<thead><tr><th>技師／車位</th><th>14:00</th><th>15:00</th><th>16:00</th></tr></thead>" +
               "<tbody>" +
-                '<tr><td><strong>車位 1｜廖世傑</strong></td><td colspan="2" style="background:#DBEAFE;color:#1D4ED8;font-weight:800;">' + v.plate + '（排定）</td><td>空檔</td></tr>' +
-                '<tr><td><strong>車位 2｜張俊傑</strong></td><td colspan="2" style="background:#CCF5D3;color:#15803D;font-weight:800;">AKF-1316（中報）</td><td>空檔</td></tr>' +
-                '<tr><td><strong>車位 3｜林振豪</strong></td><td>空檔</td><td colspan="2" style="background:#FEF9C3;color:#92400E;font-weight:800;">BEH-3737</td></tr>' +
+                '<tr><td><strong>車位 1｜技師廖世傑</strong></td><td colspan="2" style="background:#DBEAFE;color:#1D4ED8;font-weight:800;">' + v.plate + '（排定）</td><td>空檔</td></tr>' +
+                '<tr><td><strong>車位 2｜技師張俊傑</strong></td><td colspan="2" style="background:#CCF5D3;color:#15803D;font-weight:800;">AKF-1316（中報）</td><td>空檔</td></tr>' +
+                '<tr><td><strong>車位 3｜技師林振豪</strong></td><td>空檔</td><td colspan="2" style="background:#FEF9C3;color:#92400E;font-weight:800;">BEH-3737</td></tr>' +
               "</tbody>" +
             "</table>" +
           "</div>" +
