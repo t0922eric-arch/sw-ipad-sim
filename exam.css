@@ -1,0 +1,468 @@
+/* ===== 課後考核模組樣式 ===== */
+.top-exam-btn {
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.top-exam-btn:hover {
+  background: #f3f4f6;
+  border-color: #9ca3af;
+}
+body.exam-active .top-exam-btn {
+  background: #0f766e;
+  color: #ffffff;
+  border-color: #0f766e;
+}
+
+/* 考核期間隱藏戰情室、戰前卡、專員小抄與給客人看 */
+body.exam-active .side-warroom,
+body.exam-active .sidebar-divider,
+body.exam-active .drawer-previsit,
+body.exam-active .cheat-box,
+body.exam-active #btn-cast-customer,
+body.exam-active #wo-toggle-clean,
+body.exam-active #cost-clean-btn,
+body.exam-active #btn-reset-sim {
+  display: none !important;
+}
+body.exam-active #sa-select {
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+/* 浮動考核任務面板 */
+.exam-dock {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  background: #ffffff;
+  border: 2px solid #0f766e;
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+  z-index: 4200;
+  font-family: inherit;
+  color: #111827;
+  overflow: hidden;
+}
+.exam-dock.is-collapsed {
+  width: auto;
+}
+.exam-dock-head {
+  background: #0f766e;
+  color: #ffffff;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.exam-dock-title {
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.exam-dock-timer {
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.exam-dock-toggle {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.exam-dock-body {
+  padding: 14px 16px;
+}
+.exam-dock-progress {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.exam-step-dot {
+  flex: 1;
+  height: 6px;
+  border-radius: 99px;
+  background: #e5e7eb;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+.exam-step-dot.is-current {
+  background: #0f766e;
+}
+.exam-step-dot.is-past {
+  background: #5eead4;
+}
+.exam-task-heading {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 0 0 6px;
+}
+.exam-task-desc {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: #334155;
+  margin: 0 0 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.exam-dock-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.exam-btn {
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #111827;
+}
+.exam-btn:hover { background: #f3f4f6; }
+.exam-btn.is-primary {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+.exam-btn.is-primary:hover { background: #115e59; }
+.exam-btn.is-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.exam-btn.is-danger:hover { background: #b91c1c; }
+.exam-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* 全頁覆蓋層（開始、確認交卷、結果頁、成績紀錄） */
+.exam-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.58);
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+}
+.exam-modal {
+  background: #ffffff;
+  border-radius: 14px;
+  width: 520px;
+  max-width: 100%;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  padding: 26px 28px;
+  color: #111827;
+}
+.exam-modal.is-wide {
+  width: 980px;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+.exam-modal h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 800;
+  color: #0f172a;
+}
+.exam-sub {
+  margin: 0 0 18px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: #475569;
+}
+.exam-input-group {
+  margin-bottom: 18px;
+}
+.exam-input-group label {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: #1e293b;
+}
+.exam-input-group input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 16px;
+  padding: 11px 14px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  outline: none;
+}
+.exam-input-group input:focus {
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+}
+.exam-error-msg {
+  color: #dc2626;
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 6px;
+}
+.exam-rule-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: #334155;
+}
+.exam-rule-box ul {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+.exam-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+/* 結果頁 */
+.exam-result-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px 24px;
+  border-radius: 12px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.exam-result-hero.is-pass {
+  background: #ecfdf5;
+  border: 2px solid #10b981;
+}
+.exam-result-hero.is-fail {
+  background: #fef2f2;
+  border: 2px solid #ef4444;
+}
+.exam-score-big {
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.exam-result-hero.is-pass .exam-score-big { color: #047857; }
+.exam-result-hero.is-fail .exam-score-big { color: #b91c1c; }
+.exam-pass-badge {
+  display: inline-block;
+  padding: 5px 14px;
+  border-radius: 99px;
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  margin-left: 12px;
+  vertical-align: middle;
+}
+.exam-pass-badge.is-pass { background: #059669; }
+.exam-pass-badge.is-fail { background: #dc2626; }
+.exam-meta-line {
+  font-size: 14px;
+  color: #334155;
+  margin-top: 8px;
+}
+
+.exam-section {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+.exam-section h3 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+/* 沒做到的地方（最醒目） */
+.exam-missed-section {
+  background: #fff7ed;
+  border: 2px solid #f97316;
+}
+.exam-missed-section.is-perfect {
+  background: #ecfdf5;
+  border-color: #10b981;
+}
+.exam-missed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.exam-missed-item {
+  background: #ffffff;
+  border: 1px solid #fed7aa;
+  border-left: 5px solid #ea580c;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.exam-missed-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.exam-missed-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #9a3412;
+}
+.exam-missed-tags {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.exam-tag-loss {
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+.exam-tag-page {
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+.exam-missed-fix {
+  font-size: 14px;
+  color: #1e293b;
+  line-height: 1.55;
+}
+
+/* 單元長條圖 */
+.exam-bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.exam-bar-row {
+  display: grid;
+  grid-template-columns: 220px 1fr 78px;
+  gap: 12px;
+  align-items: center;
+  font-size: 14px;
+}
+.exam-bar-label {
+  font-weight: 700;
+  color: #1e293b;
+}
+.exam-bar-track {
+  height: 16px;
+  background: #e2e8f0;
+  border-radius: 99px;
+  overflow: hidden;
+}
+.exam-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: #0f766e;
+}
+.exam-bar-fill.is-warn { background: #f59e0b; }
+.exam-bar-fill.is-low { background: #dc2626; }
+.exam-bar-val {
+  text-align: right;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 操作軌跡時間軸 */
+.exam-details summary {
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f766e;
+  padding: 4px 0;
+}
+.exam-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  margin-top: 10px;
+}
+.exam-table th, .exam-table td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 9px 10px;
+  text-align: left;
+  vertical-align: middle;
+}
+.exam-table th {
+  background: #f8fafc;
+  font-weight: 800;
+  color: #334155;
+}
+.exam-kind-mistake {
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+/* 成績紀錄統計卡 */
+.exam-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.exam-stat-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.exam-stat-k {
+  font-size: 13px;
+  color: #64748b;
+  font-weight: 700;
+}
+.exam-stat-v {
+  font-size: 28px;
+  font-weight: 900;
+  color: #0f172a;
+  margin-top: 4px;
+}
+.exam-notice {
+  font-size: 13px;
+  color: #64748b;
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+}

@@ -43,8 +43,24 @@
       quizAnswers: {},
       quizResult: null,
       customerCleanMode: false,
-      notifOpen: false
+      notifOpen: false,
+      _examFlags: {
+        drawerOpened: [],
+        historyViewed: [],
+        historyBasicOpened: [],
+        intakeVisited: [],
+        costZonesClicked: {}
+      }
     };
+  }
+
+  function emitExam(type, detail) {
+    if (window.SW_EXAM && typeof window.SW_EXAM.onEvent === "function") {
+      window.SW_EXAM.onEvent(type, detail || {});
+    }
+  }
+  function markFlagList(list, val) {
+    if (val && !list.includes(val)) list.push(val);
   }
 
   // ===== Helpers =====
@@ -273,6 +289,8 @@
   // ===== Render Router =====
   function render() {
     syncChrome();
+    const activeV = state.activeNav === "workorder" ? getVehicleById(state.activeWoId) : null;
+    emitExam("nav", { nav: state.activeNav, woTab: state.activeWoTab, woSub: state.activeWoSub, plate: activeV ? activeV.plate : (state.activeNav === "history" ? state.historyPlate : "") });
     const main = $("sw-main");
     switch (state.activeNav) {
       case "kanban": renderKanban(main); break;
@@ -424,6 +442,10 @@
     }
     const v = getVehicleById(state.drawerVehicleId);
     if (!v) { closeDrawer(); return; }
+    if (state._examFlags) {
+      markFlagList(state._examFlags.drawerOpened, v.plate);
+      emitExam("drawer_open", { plate: v.plate, cardColor: v.cardColor });
+    }
 
     const sa = getActiveSa();
     const profile = getProfile(sa.personality);
@@ -520,6 +542,7 @@
   function renderHistory(container) {
     const v = getVehicleByPlate(state.historyPlate) || state.vehicles[0];
     const plate = v ? v.plate : state.historyPlate;
+    if (state._examFlags) markFlagList(state._examFlags.historyViewed, plate);
     const parts = DATA.PERIODIC_PARTS_MAP[plate] || DATA.DEFAULT_PERIODIC_PARTS;
 
     const historyEvents = [
@@ -601,7 +624,7 @@
     `;
 
     $("hist-back").onclick = () => { state.activeNav = "kanban"; render(); };
-    $("hist-basic-toggle").onclick = () => { state.historyBasicOpen = !state.historyBasicOpen; renderHistory(container); };
+    $("hist-basic-toggle").onclick = () => { state.historyBasicOpen = !state.historyBasicOpen; if (state.historyBasicOpen && state._examFlags) { markFlagList(state._examFlags.historyBasicOpened, plate); emitExam("history_basic", { plate }); } renderHistory(container); };
     $("hist-acc-btn").onclick = () => showToast(`${plate} 配件安裝紀錄：原廠行車紀錄器、全車隔熱紙（示意）`);
     $("hist-owner-btn").onclick = () => showToast(`${plate} 無其他車主車歷紀錄`);
     $("hist-search").onkeydown = (e) => {
@@ -1500,6 +1523,7 @@
 
   // ----- Tab 1: 入廠接待 (1:1 p-25.png) -----
   function renderWoIntake(body, v) {
+    if (state._examFlags) markFlagList(state._examFlags.intakeVisited, v.plate);
     const col1 = ["預約車已入廠", "洗車", "自備機油", "指定技師"];
     const col2 = ["原廠踏墊", "洗車券", "剩油帶回"];
     const col3 = ["異常踏墊", "車內吸塵", "舊品確認"];
@@ -1596,11 +1620,17 @@
         if (!cb.checked) v.notesChecked = v.notesChecked.filter((x) => x !== lbl);
       };
     });
-    $("wo-mileage").onchange = (e) => { v.mileage = Number(e.target.value) || v.mileage; };
-    $("wo-req").onchange = (e) => { v.customerRequest = e.target.value; };
+    const syncMileage = (e) => { const n = Number(e.target.value); if (!Number.isNaN(n) && e.target.value !== "") v.mileage = n; };
+    $("wo-mileage").oninput = syncMileage;
+    $("wo-mileage").onchange = syncMileage;
+    const syncReq = (e) => { v.customerRequest = e.target.value; };
+    $("wo-req").oninput = syncReq;
+    $("wo-req").onchange = syncReq;
     $("wo-open-walkaround").onclick = () => { state.activeWoSub = "walkaround"; renderWorkOrder($("sw-main")); };
     $("wo-save-intake").onclick = () => {
+      v._intakeSaved = true;
       if (v.stage === "booked" || v.stage === "noshow") v.stage = "waiting";
+      emitExam("intake_save", { plate: v.plate });
       showToast(`已暫存 ${v.plate} 入廠接待資料`);
     };
     $("wo-next-order").onclick = () => { state.activeWoTab = "order"; renderWorkOrder($("sw-main")); };
@@ -1768,9 +1798,19 @@
     }
 
     $("wo-pts-btn").onclick = () => showToast("已查詢使用人和泰 POINTS：目前可用 320 點");
-    $("wo-order-save").onclick = () => showToast(`已暫存 ${v.plate} 工單內容`);
+    $("wo-order-save").onclick = () => {
+      v._orderSaved = true;
+      emitExam("order_save", { plate: v.plate });
+      showToast(`已暫存 ${v.plate} 工單內容`);
+    };
     body.querySelectorAll("[data-del-item]").forEach((b) => {
-      b.onclick = () => { v.workItems.splice(Number(b.getAttribute("data-del-item")), 1); renderWoOrder(body, v); };
+      b.onclick = () => {
+        const idx = Number(b.getAttribute("data-del-item"));
+        const removed = v.workItems[idx];
+        if (removed && removed.code === "HSWL01") emitExam("mistake", { plate: v.plate, msg: `誤刪定保主工項：${removed.name}` });
+        v.workItems.splice(idx, 1);
+        renderWoOrder(body, v);
+      };
     });
     body.querySelectorAll("[data-add-like]").forEach((b) => {
       b.onclick = () => {
@@ -1782,7 +1822,7 @@
       b.onclick = () => {
         const sc = b.getAttribute("data-sc");
         if (sc === "script") { state.activeNav = "knowledge"; render(); }
-        else if (sc === "auto") addItemOnce({ code: "AUTO-01", name: "定保週期自動推薦：煞車油更換", cat: "N", price: 1120 });
+        else if (sc === "auto") { v._autoRecommended = true; emitExam("order_auto", { plate: v.plate }); addItemOnce({ code: "AUTO-01", name: "定保週期自動推薦：煞車油更換", cat: "N", price: 1120 }); }
         else if (sc === "safety") addItemOnce({ code: "HTE031", name: "免費安全健診", cat: "工資", price: 0 });
         else if (sc === "ac") addItemOnce({ code: "HTT117", name: "冷氣健診", cat: "工資", price: 0 });
         else if (sc === "other") addItemOnce({ code: "12099", name: "其他檢查作業 (12099)", cat: "工資", price: 0 });
@@ -1856,6 +1896,7 @@
         }
       });
       const cnt = state.serviceCart.length;
+      if (cnt > 0) { v._extraItemImported = true; emitExam("order_import", { plate: v.plate, source: "服務項目", count: cnt }); }
       state.serviceCart = [];
       state.activeWoSub = null;
       state.activeWoTab = "order";
@@ -1924,6 +1965,7 @@
         if (!v.workItems.some((x) => x.code === c.code)) v.workItems.push({ code: c.code, name: c.name, cat: "A", qty: 1, price: c.price });
       });
       const n = state.catalogCart.length;
+      if (n > 0) { v._extraItemImported = true; emitExam("order_import", { plate: v.plate, source: "商品型錄", count: n }); }
       state.catalogCart = [];
       state.activeWoSub = null;
       state.activeWoTab = "order";
@@ -2113,7 +2155,16 @@
     `;
 
     body.querySelectorAll("[data-zkey]").forEach((b) => {
-      b.onclick = () => { state.selectedZone = b.getAttribute("data-zkey"); renderWoCost(body, v); };
+      b.onclick = () => {
+        const zk = b.getAttribute("data-zkey");
+        state.selectedZone = zk;
+        if (state._examFlags) {
+          const arr = state._examFlags.costZonesClicked[v.plate] || (state._examFlags.costZonesClicked[v.plate] = []);
+          markFlagList(arr, zk);
+        }
+        emitExam("cost_zone", { plate: v.plate, zone: zk });
+        renderWoCost(body, v);
+      };
     });
     $("cost-clean-btn").onclick = () => { state.customerCleanMode = !state.customerCleanMode; render(); };
     $("cost-edit-btn").onclick = () => { state.activeWoTab = "order"; renderWorkOrder($("sw-main")); };
@@ -2193,17 +2244,21 @@
       </table>
     `;
 
-    $("wo-eta-input").onchange = (e) => { v.etaTime = e.target.value; };
+    const syncEta = (e) => { v.etaTime = e.target.value; };
+    $("wo-eta-input").oninput = syncEta;
+    $("wo-eta-input").onchange = syncEta;
     body.querySelectorAll("[data-cstay]").forEach((b) => {
       b.onclick = () => { v.stayType = b.getAttribute("data-cstay"); v.isInShop = v.stayType === "在廠"; renderWoConfirm(body, v); };
     });
     $("wo-send-voucher").onclick = () => showToast(`已發送取車憑證至 ${v.ownerName} My Toyota APP`);
     $("wo-open-sign").onclick = () => { state.showSignPad = !state.showSignPad; renderWoConfirm(body, v); };
     $("wo-confirm-save").onclick = () => {
+      v._confirmSaved = true;
       if (v.stage !== "service" && v.stage !== "ready") {
         v.stage = "service";
         v.cardColor = v.isEM ? "purple" : "yellow";
       }
+      emitExam("confirm_save", { plate: v.plate, signed: v.signed, etaTime: v.etaTime });
       showToast(`${v.plate} 工單已儲存並派工至「保修」`);
     };
 
@@ -2227,8 +2282,10 @@
       $("sign-clear").onclick = () => ctx.clearRect(0, 0, cvs.width, cvs.height);
       $("sign-done").onclick = () => {
         v.signed = true;
+        v._confirmSaved = true;
         state.showSignPad = false;
         if (v.stage !== "service" && v.stage !== "ready") { v.stage = "service"; v.cardColor = v.isEM ? "purple" : "yellow"; }
+        emitExam("confirm_sign", { plate: v.plate });
         showToast(`${v.plate} 顧客簽名完成並派工！`);
         renderWoConfirm(body, v);
       };
@@ -2321,6 +2378,11 @@
         <span>^</span>
         <span>金額合計　$ ${fmtMoney(origSum + addonSum)}</span>
       </div>
+      <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:10px;">
+        ${v._midSigned ? `<span style="font-size:12.5px;color:#15803d;font-weight:700;">✓ 顧客已簽名</span>` : ""}
+        <button id="mid-sign-btn" class="wo-red-btn">${ico("pen", 13)} 顧客簽名</button>
+        <button id="mid-save-btn" class="top-black-btn">✓ 儲存</button>
+      </div>
     `;
 
     body.querySelectorAll("[data-mid-ok]").forEach((b) => {
@@ -2359,11 +2421,24 @@
       b.onclick = () => {
         const ad = v.midAddons[Number(b.getAttribute("data-mid-del"))];
         ad.status = "deleted";
+        emitExam("mistake", { plate: v.plate, msg: `將追加項目「${ad.name}」直接刪除（未轉待修）` });
         syncAfterMidDecision();
         showToast(`已自追加項目移除「${ad.name}」`);
         renderWoMidReport(body, v);
       };
     });
+    $("mid-sign-btn").onclick = () => {
+      v._midSigned = true;
+      emitExam("mid_sign", { plate: v.plate });
+      showToast(`${v.plate} 中間報告顧客簽名完成`);
+      renderWoMidReport(body, v);
+    };
+    $("mid-save-btn").onclick = () => {
+      v._midSaved = true;
+      emitExam("mid_save", { plate: v.plate });
+      showToast(`${v.plate} 中間報告已儲存並回傳技師`);
+      renderWoMidReport(body, v);
+    };
     $("mid-defer-all").onclick = () => {
       const p = v.midAddons.find((a) => a.status === "pending");
       if (p) {
@@ -2463,12 +2538,15 @@
     $("deliv-edit-user").onclick = () => showToast("已開啟使用人資料編輯模式");
     $("deliv-sign-btn").onclick = () => {
       state.deliverySignDone[v.id] = true;
+      emitExam("delivery_sign", { plate: v.plate });
       showToast(`${v.plate} 交車說明顧客簽名完成！`);
       renderWoDelivery(body, v);
     };
     $("deliv-lock-btn").onclick = () => {
+      v._deliveryLocked = true;
       v.stage = "ready";
       v.cardColor = "white";
+      emitExam("delivery_lock", { plate: v.plate });
       showToast(`${v.plate} 已完成桌邊結帳鎖定（模擬）`);
     };
   }
@@ -2540,6 +2618,27 @@
       render();
     });
   }
+
+  window.SW_APP = {
+    getState: () => state,
+    resetStateForExam: (setupFn) => {
+      initState();
+      state.activeNav = "kanban";
+      state.scope = "mine";
+      state.activeSaId = "sa-a";
+      state.customerCleanMode = false;
+      if (typeof setupFn === "function") setupFn(state);
+      render();
+    },
+    resetFreePlay: () => {
+      initState();
+      render();
+    },
+    render,
+    syncChrome,
+    showToast,
+    openWorkOrder
+  };
 
   initState();
   applyHashRoute();
