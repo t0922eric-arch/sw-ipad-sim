@@ -175,7 +175,11 @@
       if (view === "booking" && params.get("sub")) state.bookingSubTab = params.get("sub");
       if (view === "knowledge" && params.get("tab")) state.knowledgeTab = params.get("tab");
       if (view === "cs" && params.get("tab")) state.csTab = params.get("tab");
-      if (view === "warroom" && params.get("tab")) state.warRoomTab = params.get("tab");
+      if (view === "warroom" && params.get("tab")) {
+      const t = params.get("tab");
+      const alias = { radar: "s2_radar", quiz: "s1_style", manager: "s2_instructor" };
+      state.warRoomTab = alias[t] || t;
+    }
     }
   }
 
@@ -402,10 +406,7 @@
     const firIco = v.hasFIR ? `<div title="FIR / RR">${ico("wrenchRed", 14)}</div>` : "";
     const showSa = v.saLabel ? `<span class="kb-sa-tag">${esc(v.saLabel)}</span>` : "";
     const showEm = v.isEM ? `<span class="kb-em-badge">EM</span>` : "";
-    const previsitMini =
-      !state.customerCleanMode && (v.stage === "booked" || v.stage === "waiting")
-        ? `<span class="kb-previsit-mini">★ 戰前卡</span>`
-        : "";
+    const previsitMini = "";
 
     return `
       <article class="kb-card ${colorCls}" data-vid="${v.id}">
@@ -483,25 +484,7 @@
         <div><strong>專員：</strong>${esc(v.saLabel || sa.name)}　<strong>技師：</strong>${esc(v.techName)}</div>
       </div>
 
-      ${!state.customerCleanMode ? `
-        <div style="padding:10px 14px;border-bottom:1px solid #e5e7eb;">
-          <div class="previsit-card" style="margin:0;">
-            <div class="pv-head">
-              <span class="pv-badge">★ 30 秒戰前卡</span>
-              <span class="pv-style">${esc(profile.name)}（${esc(profile.quadrant)}）</span>
-            </div>
-            <div class="pv-grid">
-              <div><span class="pv-k">前次工單需求：</span>${esc(v.lastWoRequest)}</div>
-              <div><span class="pv-k">未結待修建議：</span>${esc(v.deferredAdvice)}</div>
-              <div><span class="pv-k">廠內接待備註：</span>${esc(v.customerNote)}</div>
-            </div>
-            <div class="pv-script">
-              <div class="pv-script-lbl">建議開場白</div>
-              <div class="pv-script-txt">「${esc(openingLine)}」</div>
-            </div>
-          </div>
-        </div>
-      ` : ""}
+      
 
       <div class="vd-action-grid-2">
         <button class="vd-tile-btn" id="vd-act-resched">${ico("cal", 20)}<span>預約改期</span></button>
@@ -1192,27 +1175,117 @@
     });
   }
 
-  // ===== 9. 第 8 項：專員戰情室 ★ (Preserved Verbatim) =====
+  // ===== 9. 專員戰情室 × AI Coach 2.0（獨立系統・對齊 v15 簡報） =====
+  function getSaExamScore(sa) {
+    if (window.SW_EXAM && typeof window.SW_EXAM.getLatestRecord === "function") {
+      const rec = window.SW_EXAM.getLatestRecord(sa.name);
+      if (rec && typeof rec.score === "number") return { score: rec.score, passed: !!rec.passed, live: true, rec: rec };
+    }
+    const sc = typeof sa.examScore === "number" ? sa.examScore : 80;
+    return { score: sc, passed: sc >= 80, live: false, rec: null };
+  }
+
+  function getWeakCategories(sa, maxCount) {
+    const limit = maxCount || 3;
+    return DATA.CATEGORIES
+      .map((c) => ({ cat: c, score: sa.scores[c] || 0 }))
+      .filter((x) => x.score < 70)
+      .sort((a, b) => a.score - b.score)
+      .slice(0, limit);
+  }
+
+  function getStrongCategories(sa) {
+    return DATA.CATEGORIES
+      .map((c) => ({ cat: c, score: sa.scores[c] || 0 }))
+      .filter((x) => x.score >= 80)
+      .sort((a, b) => b.score - a.score);
+  }
+
+  function getInstructorCase(sa) {
+    const ex = getSaExamScore(sa);
+    const weak = getWeakCategories(sa, 6);
+    if (ex.passed && weak.length === 0) return DATA.INSTRUCTOR_CASES[0];
+    if (ex.passed && weak.length > 0) return DATA.INSTRUCTOR_CASES[1];
+    if (!ex.passed && weak.length === 0) return DATA.INSTRUCTOR_CASES[2];
+    return DATA.INSTRUCTOR_CASES[3];
+  }
+
+  function getInstructorFocusText(sa) {
+    const ex = getSaExamScore(sa);
+    const weak = getWeakCategories(sa, 3).map((x) => x.cat);
+    if (ex.passed && weak.length === 0) return "SW 操作與實績皆達標，維持現有做法";
+    if (ex.passed && weak.length > 0) return "補強：" + weak.join("・") + "話術";
+    if (!ex.passed && weak.length === 0) return "補強：只重練漏做 SW 步驟";
+    return "補強：重練漏做步驟＋" + weak.join("・");
+  }
+
   function renderWarRoom(container) {
     const sa = getActiveSa();
     const profile = getProfile(sa.personality);
+    const tab = state.warRoomTab || "overview";
+
+    const stageGroups = [
+      {
+        label: "總覽",
+        timing: "流程與階段",
+        stageCls: "stg-0",
+        items: [{ id: "overview", label: "系統總覽" }]
+      },
+      {
+        label: "第一階段",
+        timing: "2027 上半年",
+        stageCls: "stg-1",
+        items: [
+          { id: "s1_style", label: "1-1 銷售個性" },
+          { id: "s1_exam", label: "1-2 SW 操作檢核" }
+        ]
+      },
+      {
+        label: "第二階段",
+        timing: "2027 下半年",
+        stageCls: "stg-2",
+        items: [
+          { id: "s2_radar", label: "2-1 課前學員實績" },
+          { id: "s2_coach", label: "2-2 AI Coach 個人對練" },
+          { id: "s2_instructor", label: "2-3 講師結果看板" }
+        ]
+      },
+      {
+        label: "第三階段",
+        timing: "2028",
+        stageCls: "stg-3",
+        items: [
+          { id: "s3_tactical", label: "3-1 戰術儀表板" },
+          { id: "s3_visual", label: "3-2 顧客圖解" }
+        ]
+      }
+    ];
+
+    const navHtml = stageGroups.map((g) => {
+      const btns = g.items.map((it) =>
+        '<button class="wr-stage-btn' + (tab === it.id ? " active" : "") + '" data-wr-tab="' + it.id + '">' + esc(it.label) + "</button>"
+      ).join("");
+      return (
+        '<div class="wr-stage-group ' + g.stageCls + '">' +
+          '<div class="wr-stage-meta"><span class="wr-stage-tag">' + esc(g.label) + '</span><span class="wr-stage-time">' + esc(g.timing) + "</span></div>" +
+          '<div class="wr-stage-btns">' + btns + "</div>" +
+        "</div>"
+      );
+    }).join("");
 
     container.innerHTML =
       '<div class="wr-hero">' +
-        "<div>" +
-          "<h2>★ 專員戰情室 × AI Coach 2.0</h2>" +
-          "<p>目前登入：" + sa.name + "｜風格：" + profile.name + "（" + profile.quadrant + "）</p>" +
+        '<div class="wr-hero-main">' +
+          '<div class="wr-hero-kicker">獨立系統・不連接正式 SW｜先用於 TSA 專員</div>' +
+          "<h2>專員戰情室 × AI Coach 2.0</h2>" +
+          "<p>把上課、AI Coach 對練、銷售個性和現場實績串在一起｜目前學員：<strong>" + esc(sa.name) + "</strong>（" + esc(profile.name) + "・" + esc(profile.quadrant) + "）</p>" +
         "</div>" +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
-          '<button class="sw-btn-outline" id="btn-wr-back-kanban" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.35);">回 SA 看板操作中報</button>' +
+        '<div class="wr-hero-actions">' +
+          '<button class="sw-btn-outline" id="btn-wr-back-kanban" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.35);">回 SA 管理看板</button>' +
         "</div>" +
       "</div>" +
-      '<div class="sub-tabs">' +
-        '<button class="sub-tab wr-tab' + (state.warRoomTab === "radar" ? " active" : "") + '" data-wr-tab="radar">Tab A｜我的六類雷達與三層漏斗</button>' +
-        '<button class="sub-tab wr-tab' + (state.warRoomTab === "quiz" ? " active" : "") + '" data-wr-tab="quiz">Tab B｜3 分鐘銷售人格測驗（DISC 兩軸）</button>' +
-        '<button class="sub-tab wr-tab' + (state.warRoomTab === "manager" ? " active" : "") + '" data-wr-tab="manager">Tab C｜廠長輔導看板' + (state.scope === "all" ? "（全廠權限已開）" : "（預覽）") + "</button>" +
-      "</div>" +
-      '<div class="page-scroll" id="wr-body"></div>';
+      '<div class="wr-stage-nav">' + navHtml + "</div>" +
+      '<div class="page-scroll wr-page-body" id="wr-body"></div>';
 
     $("btn-wr-back-kanban").addEventListener("click", () => {
       state.activeNav = "kanban";
@@ -1226,20 +1299,305 @@
     });
 
     const body = $("wr-body");
-    if (state.warRoomTab === "radar") renderWarRoomRadar(body, sa);
-    else if (state.warRoomTab === "quiz") renderWarRoomQuiz(body, sa);
-    else renderWarRoomManager(body);
+    if (tab === "s1_style") renderWrStyle(body, sa, container);
+    else if (tab === "s1_exam") renderWrExam(body, sa);
+    else if (tab === "s2_radar") renderWrRadar(body, sa, container);
+    else if (tab === "s2_coach") renderWrCoach(body, sa, container);
+    else if (tab === "s2_instructor") renderWrInstructor(body);
+    else if (tab === "s3_tactical") renderWrTactical(body, sa, container);
+    else if (tab === "s3_visual") renderWrVisual(body, sa);
+    else renderWrOverview(body, sa, container);
   }
 
-  function renderWarRoomRadar(body, sa) {
-    const opp = sa.funnel.opportunities;
-    const pitch = sa.funnel.pitched;
-    const close = sa.funnel.closed;
-    const pitchRate = opp > 0 ? Math.round((pitch / opp) * 100) : 0;
-    const closeRate = pitch > 0 ? Math.round((close / pitch) * 100) : 0;
+  // ----- 0. 系統總覽（流程 + 三階段循序推進） -----
+  function renderWrOverview(body, sa, rootContainer) {
+    const profile = getProfile(sa.personality);
+    const ex = getSaExamScore(sa);
+    const weak = getWeakCategories(sa, 3);
 
-    // Build Live SVG 6-Category Radar with 70% dashed redline
-    const cx = 175, cy = 155, maxR = 108;
+    body.innerHTML =
+      '<div class="wr-section-card">' +
+        '<div class="wr-sec-head">' +
+          '<div>' +
+            '<span class="wr-pill wr-pill-dark">運作流程</span>' +
+            '<h3>訓練 → 檢核 → 課後回饋 → 實戰 ↺ 回到訓練</h3>' +
+          '</div>' +
+          '<div class="wr-principle-badge">實績決定練什麼，銷售個性決定怎麼說</div>' +
+        '</div>' +
+        '<div class="wr-flow-grid">' +
+          '<div class="wr-flow-step"><div class="wr-flow-num">1 訓練<span>課堂</span></div><p>看課前實績挑出待加強項目，測出銷售個性並用 AI Coach 反覆情境對練。</p></div>' +
+          '<div class="wr-flow-arrow">→</div>' +
+          '<div class="wr-flow-step"><div class="wr-flow-num">2 檢核<span>課堂</span></div><p>課後無按鈕提示操作 SW 模擬版（5 題、80 分過關），未過只重練漏做 SW 步驟。</p></div>' +
+          '<div class="wr-flow-arrow">→</div>' +
+          '<div class="wr-flow-step"><div class="wr-flow-num">3 課後回饋<span>講師→專員</span></div><p>講師比對 SW 操作檢核與實績，給專員回廠接待重點並調整下梯課程。</p></div>' +
+          '<div class="wr-flow-arrow">→</div>' +
+          '<div class="wr-flow-step"><div class="wr-flow-num">4 實戰<span>回廠接待</span></div><p>接待前看戰術儀表板套用個性話術，接待時以顧客圖解說明，結果回到下輪訓練。</p></div>' +
+        '</div>' +
+        '<div class="wr-throughline"><strong>★ 銷售個性貫穿全流程：</strong>1-1 銷售個性（一階）→ 2-2 AI Coach 個人對練（二階）→ 2-3 講師結果看板（二階）→ 3-1 戰術儀表板話術（三階）</div>' +
+      '</div>' +
+
+      '<div class="wr-stages-grid">' +
+        '<div class="wr-stage-card stg-1">' +
+          '<div class="wr-stage-card-head"><span class="wr-pill wr-pill-s1">第一階段｜2027 上半年</span><span class="wr-stage-card-sub">訓練與檢核</span></div>' +
+          '<h4>目標：會用 SW、知道自己的銷售個性</h4>' +
+          '<div class="wr-stage-links">' +
+            '<button class="wr-jump-btn" data-jump="s1_style"><strong>1-1 銷售個性</strong><span>目前：' + esc(profile.name) + '（' + esc(profile.quadrant) + '）</span></button>' +
+            '<button class="wr-jump-btn" data-jump="s1_exam"><strong>1-2 SW 操作檢核</strong><span>目前：' + ex.score + ' 分（' + (ex.passed ? "通過" : "未過") + '）｜5 題 20 點</span></button>' +
+          '</div>' +
+          '<div class="wr-gate-note">進入二階條件：SW 操作檢核流程順、成績能留存、確定取得學員實績</div>' +
+        '</div>' +
+
+        '<div class="wr-stage-card stg-2">' +
+          '<div class="wr-stage-card-head"><span class="wr-pill wr-pill-s2">第二階段｜2027 下半年</span><span class="wr-stage-card-sub">接上實績</span></div>' +
+          '<h4>目標：依實績個人化練習與回饋</h4>' +
+          '<div class="wr-stage-links">' +
+            '<button class="wr-jump-btn" data-jump="s2_radar"><strong>2-1 課前學員實績</strong><span>低於 70%：' + (weak.length ? weak.map((x) => x.cat + " " + x.score + "%").join("、") : "皆達標") + '</span></button>' +
+            '<button class="wr-jump-btn" data-jump="s2_coach"><strong>2-2 AI Coach 個人對練</strong><span>課前實績 × 銷售個性，標準流程不變</span></button>' +
+            '<button class="wr-jump-btn" data-jump="s2_instructor"><strong>2-3 講師結果看板</strong><span>本梯學員亮燈＋四種情況判讀</span></button>' +
+          '</div>' +
+          '<div class="wr-gate-note">進入三階條件：講師能用結果調整課程（延用 1-1、1-2）</div>' +
+        '</div>' +
+
+        '<div class="wr-stage-card stg-3">' +
+          '<div class="wr-stage-card-head"><span class="wr-pill wr-pill-s3">第三階段｜2028</span><span class="wr-stage-card-sub">實戰工具與全面推展評估</span></div>' +
+          '<h4>目標：依二階結果評估全面推展，回廠接待用得上</h4>' +
+          '<div class="wr-stage-links">' +
+            '<button class="wr-jump-btn" data-jump="s3_tactical"><strong>3-1 戰術儀表板</strong><span>回廠接待前一頁掌握車歷、建議與個性話術</span></button>' +
+            '<button class="wr-jump-btn" data-jump="s3_visual"><strong>3-2 顧客圖解</strong><span>輪胎胎紋目視化對照（含 2027 新專案示意）</span></button>' +
+          '</div>' +
+          '<div class="wr-gate-note">延用第一、二階段（1-1～2-3），依 2027 第二階段結果評估擴大</div>' +
+        '</div>' +
+      '</div>';
+
+    body.querySelectorAll("[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.warRoomTab = btn.getAttribute("data-jump");
+        renderWarRoom(rootContainer);
+      });
+    });
+  }
+
+  // ----- 1-1 銷售個性（v15 p7） -----
+  function renderWrStyle(body, sa, rootContainer) {
+    let sumX = 0, sumY = 0, answered = 0;
+    DATA.QUIZ_QUESTIONS.forEach((q) => {
+      const idx = state.quizAnswers[q.id];
+      if (idx !== null && idx !== undefined) {
+        const opt = q.options[idx];
+        sumX += opt.dx;
+        sumY += opt.dy;
+        answered += 1;
+      }
+    });
+
+    const p = getProfile(sa.personality);
+    let dotX = p.key === "advisor" || p.key === "steady" ? 195 : 85;
+    let dotY = p.key === "advisor" || p.key === "driver" ? 65 : 155;
+    if (answered > 0) {
+      dotX = Math.max(36, Math.min(244, 140 + (sumX / 4) * 95));
+      dotY = Math.max(34, Math.min(186, 110 - (sumY / 4) * 70));
+    }
+
+    const quadCards = [
+      DATA.PERSONALITY_PROFILES.driver,
+      DATA.PERSONALITY_PROFILES.advisor,
+      DATA.PERSONALITY_PROFILES.guardian,
+      DATA.PERSONALITY_PROFILES.steady
+    ].map((prof) => {
+      const isCurrent = prof.key === p.key;
+      return (
+        '<div class="wr-type-card' + (isCurrent ? " is-current" : "") + '" data-pick-type="' + prof.key + '">' +
+          '<div class="wr-type-head">' +
+            '<strong>' + esc(prof.shortName) + '</strong>' +
+            '<span class="wr-type-quad">' + esc(prof.quadrant) + '</span>' +
+          '</div>' +
+          '<div class="wr-type-rule">' + esc(prof.shortRule) + '</div>' +
+          '<div class="wr-type-quote">「' + esc(prof.tireLine) + '」</div>' +
+        '</div>'
+      );
+    }).join("");
+
+    body.innerHTML =
+      '<div class="wr-stage-banner stg-1">' +
+        '<span class="wr-pill wr-pill-s1">第一階段｜2027 上半年｜訓練</span>' +
+        '<strong>1-1 銷售個性：判型做法、對應話術與全流程串連</strong>' +
+        '<span class="wr-banner-goal">目標：會用 SW、知道自己的銷售個性</span>' +
+      '</div>' +
+
+      '<div class="wr-steps-strip">' +
+        '<div class="wr-step-chip"><strong>1 情境測驗</strong><span>回答廠內情境選擇題，對應「主動／被動」「重關係／重專業」，加總分出四型。</span></div>' +
+        '<div class="wr-step-chip"><strong>2 對練確認</strong><span>第一階段搭配 AI Coach 1.0 練同一題，講師觀察開口節奏與切入點，確認銷售個性。</span></div>' +
+        '<div class="wr-step-chip"><strong>3 套用話術</strong><span>依確認後的銷售個性提供對應話術，在課堂反覆練習。</span></div>' +
+      '</div>' +
+
+      '<div class="wr-grid-2">' +
+        '<div class="wr-section-card">' +
+          '<h3 style="margin-top:0;">廠內情境選擇題（4 題判型）</h3>' +
+          DATA.QUIZ_QUESTIONS.map((q) => {
+            const picked = state.quizAnswers[q.id];
+            return (
+              '<div class="quiz-q-card">' +
+                '<div class="quiz-q-title">' + esc(q.scene) + '</div>' +
+                '<div class="quiz-q-prompt">' + esc(q.prompt) + '</div>' +
+                '<div class="quiz-opts">' +
+                  q.options.map((o, idx) =>
+                    '<button class="quiz-opt' + (picked === idx ? " selected" : "") + '" data-qid="' + q.id + '" data-oidx="' + idx + '">' + esc(o.label) + '</button>'
+                  ).join("") +
+                '</div>' +
+              '</div>'
+            );
+          }).join("") +
+        '</div>' +
+
+        '<div class="wr-section-card">' +
+          '<h3 style="margin-top:0;">銷售個性四象限結果</h3>' +
+          '<svg viewBox="0 0 280 220" width="100%" style="max-height:225px;background:#F9FAFB;border-radius:10px;border:1px solid #E5E7EB;">' +
+            '<rect x="20" y="20" width="120" height="90" fill="#FEF3C7" opacity="0.55"/>' +
+            '<rect x="140" y="20" width="120" height="90" fill="#DBEAFE" opacity="0.6"/>' +
+            '<rect x="20" y="110" width="120" height="90" fill="#DCFCE7" opacity="0.6"/>' +
+            '<rect x="140" y="110" width="120" height="90" fill="#F3E8FF" opacity="0.6"/>' +
+            '<line x1="140" y1="18" x2="140" y2="202" stroke="#374151" stroke-width="1.5"/>' +
+            '<line x1="18" y1="110" x2="262" y2="110" stroke="#374151" stroke-width="1.5"/>' +
+            '<text x="140" y="13" text-anchor="middle" font-size="10.5" font-weight="800" fill="#111827">▲ 主動推薦</text>' +
+            '<text x="140" y="215" text-anchor="middle" font-size="10.5" font-weight="800" fill="#111827">▼ 被動回應</text>' +
+            '<text x="11" y="113" text-anchor="middle" font-size="10" font-weight="800" fill="#374151" transform="rotate(-90 11 113)">重關係</text>' +
+            '<text x="270" y="113" text-anchor="middle" font-size="10" font-weight="800" fill="#374151" transform="rotate(90 270 113)">重專業</text>' +
+            '<text x="80" y="42" text-anchor="middle" font-size="11.5" font-weight="800" fill="#92400E">熱情推進</text>' +
+            '<text x="200" y="42" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1E40AF">專業顧問</text>' +
+            '<text x="80" y="186" text-anchor="middle" font-size="11.5" font-weight="800" fill="#166534">貼心守護</text>' +
+            '<text x="200" y="186" text-anchor="middle" font-size="11.5" font-weight="800" fill="#6B21A8">穩健執行</text>' +
+            '<circle cx="' + dotX + '" cy="' + dotY + '" r="8" fill="#EB0A1E" stroke="#FFFFFF" stroke-width="2.5"/>' +
+          '</svg>' +
+
+          '<div class="wr-result-box">' +
+            '<div class="wr-result-kicker">目前銷售個性（已同步至 2-2 對練、2-3 看板與 3-1 戰術儀表板）</div>' +
+            '<div class="wr-result-title">' + esc(p.name) + '（' + esc(p.quadrant) + '）</div>' +
+            '<div class="wr-result-desc">' + esc(p.shortRule) + '｜' + esc(p.axisHint) + '</div>' +
+            '<div class="wr-result-quote">輪胎推薦一句話：「' + esc(p.tireLine) + '」</div>' +
+          '</div>' +
+
+          '<h4 style="margin:14px 0 8px;font-size:13.5px;color:#0F2B26;">範例：四型「輪胎」推薦一句話（點選可切換預覽）</h4>' +
+          '<div class="wr-type-grid">' + quadCards + '</div>' +
+          '<div class="wr-foot-note">分工原則：第一階段先以銷售個性決定怎麼說；第二階段起，由課前實績決定練哪類商品。</div>' +
+        '</div>' +
+      '</div>';
+
+    body.querySelectorAll("[data-qid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const qid = btn.getAttribute("data-qid");
+        const oidx = Number(btn.getAttribute("data-oidx"));
+        state.quizAnswers[qid] = oidx;
+
+        let x = 0, y = 0;
+        DATA.QUIZ_QUESTIONS.forEach((q) => {
+          const idx = state.quizAnswers[q.id];
+          if (idx !== null && idx !== undefined) {
+            x += q.options[idx].dx;
+            y += q.options[idx].dy;
+          }
+        });
+        let newType = "advisor";
+        if (x >= 0 && y >= 0) newType = "advisor";
+        else if (x < 0 && y >= 0) newType = "driver";
+        else if (x < 0 && y < 0) newType = "guardian";
+        else newType = "steady";
+
+        sa.personality = newType;
+        renderWarRoom(rootContainer);
+        showToast("已更新銷售個性為「" + getProfile(newType).name + "」，並同步至對練與戰術儀表板。");
+      });
+    });
+
+    body.querySelectorAll("[data-pick-type]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const t = card.getAttribute("data-pick-type");
+        if (DATA.PERSONALITY_PROFILES[t]) {
+          sa.personality = t;
+          renderWarRoom(rootContainer);
+        }
+      });
+    });
+  }
+
+  // ----- 1-2 SW 操作檢核（v15 p8） -----
+  function renderWrExam(body, sa) {
+    const exInfo = getSaExamScore(sa);
+    const allRecs = (window.SW_EXAM && window.SW_EXAM.getRecords) ? window.SW_EXAM.getRecords() : [];
+    const latestRec = exInfo.rec || allRecs[0] || null;
+
+    body.innerHTML =
+      '<div class="wr-stage-banner stg-1">' +
+        '<span class="wr-pill wr-pill-s1">第一階段｜2027 上半年｜檢核</span>' +
+        '<strong>1-2 SW 操作檢核：不給提示做 5 題，80 分才算會用 SW</strong>' +
+        '<span class="wr-banner-goal">僅檢核 SW 系統操作（不檢核話術）</span>' +
+      '</div>' +
+
+      '<div class="wr-kpi-grid">' +
+        '<div class="wr-kpi-card"><div class="wr-kpi-val">5 題 × 20 分</div><div class="wr-kpi-lbl">共 20 個標準檢核點</div></div>' +
+        '<div class="wr-kpi-card"><div class="wr-kpi-val">80 分過關</div><div class="wr-kpi-lbl">達 80 分才算會用 SW</div></div>' +
+        '<div class="wr-kpi-card"><div class="wr-kpi-val">無按鈕提示</div><div class="wr-kpi-lbl">情境彈窗以語音＋文字說明</div></div>' +
+        '<div class="wr-kpi-card"><div class="wr-kpi-val">只重練漏做</div><div class="wr-kpi-lbl">未過顯示正確做法與 SW 手冊頁碼</div></div>' +
+      '</div>' +
+
+      '<div class="wr-grid-2">' +
+        '<div class="wr-section-card">' +
+          '<h3 style="margin-top:0;">涵蓋 5 段接待流程</h3>' +
+          '<div class="wr-chip-row">' +
+            '<span class="wr-flow-chip">1 車歷查詢</span>' +
+            '<span class="wr-flow-chip">2 入廠接待</span>' +
+            '<span class="wr-flow-chip">3 工單開立</span>' +
+            '<span class="wr-flow-chip">4 費用說明</span>' +
+            '<span class="wr-flow-chip">5 中報交車</span>' +
+          '</div>' +
+          '<ul class="wr-bullet-list">' +
+            '<li><strong>出題方式：</strong>以語音＋文字說明情境，請專員操作 SW 模擬版畫面，全程不給按鈕提示。</li>' +
+            '<li><strong>回饋機制：</strong>交卷後逐題標出扣分、正確做法與 SW 手冊頁碼，未過只需重練漏做步驟。</li>' +
+            '<li><strong>課後運用：</strong>第一階段由講師當場看通過率與常漏 SW 步驟，指導重練並調整下梯；第二階段起併入 2-3 講師結果看板。</li>' +
+          '</ul>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">' +
+            '<button class="sw-btn-primary" id="btn-wr-start-exam">開始 SW 操作檢核</button>' +
+            '<button class="sw-btn-outline" id="btn-wr-exam-records">檢核成績紀錄（' + allRecs.length + '）</button>' +
+            (latestRec && latestRec.missed && latestRec.missed.length > 0
+              ? '<button class="sw-btn-outline" id="btn-wr-retry-missed" style="border-color:#DC2626;color:#DC2626;">只重練漏做步驟（' + latestRec.missed.length + ' 項）</button>'
+              : "") +
+          '</div>' +
+        '</div>' +
+
+        '<div class="wr-section-card">' +
+          '<h3 style="margin-top:0;">本機最新檢核狀態（獨立系統留存）</h3>' +
+          (latestRec
+            ? '<div class="wr-exam-summary ' + (latestRec.passed ? "is-pass" : "is-fail") + '">' +
+                '<div class="wr-exam-score">' + latestRec.score + ' <span>/ 100 分</span><em class="wr-badge ' + (latestRec.passed ? "tl-green" : "tl-red") + '">' + (latestRec.passed ? "通過" : "未過") + '</em></div>' +
+                '<div class="wr-exam-meta">學員：' + esc(latestRec.trainee) + '｜漏做步驟：' + (latestRec.missed ? latestRec.missed.length : 0) + ' 項</div>' +
+                (latestRec.missed && latestRec.missed.length > 0
+                  ? '<div class="wr-missed-preview"><strong>最近漏做步驟：</strong><ul>' +
+                      latestRec.missed.slice(0, 4).map((m) =>
+                        '<li>第 ' + m.taskNum + ' 題：' + esc(m.title) + '（-' + m.pointsLost + ' 分｜' + esc(m.manualPage) + '）</li>'
+                      ).join("") +
+                    '</ul></div>'
+                  : '<div class="wr-missed-preview" style="color:#166534;">全部 20 個標準檢核點皆已完成。</div>') +
+              '</div>'
+            : '<div class="wr-empty-box">目前本機尚未留存檢核紀錄。點左側「開始 SW 操作檢核」即可進入無提示情境測驗；交卷後會自動留存成績並同步至 2-3 講師結果看板。</div>') +
+        '</div>' +
+      '</div>';
+
+    $("btn-wr-start-exam").addEventListener("click", () => {
+      if (window.SW_EXAM && window.SW_EXAM.openStart) window.SW_EXAM.openStart(sa.name);
+    });
+    $("btn-wr-exam-records").addEventListener("click", () => {
+      if (window.SW_EXAM && window.SW_EXAM.openRecords) window.SW_EXAM.openRecords();
+    });
+    const retryBtn = $("btn-wr-retry-missed");
+    if (retryBtn && latestRec) {
+      retryBtn.addEventListener("click", () => {
+        if (window.SW_EXAM && window.SW_EXAM.startRetryRecord) window.SW_EXAM.startRetryRecord(latestRec);
+      });
+    }
+  }
+
+  // ----- 2-1 課前學員實績（v15 p9） -----
+  function renderWrRadar(body, sa, rootContainer) {
+    const cx = 185, cy = 160, maxR = 108;
     const cats = DATA.CATEGORIES;
     const angleFor = (i) => (-Math.PI / 2) + (i * 2 * Math.PI) / cats.length;
     const pt = (r, i) => [cx + r * Math.cos(angleFor(i)), cy + r * Math.sin(angleFor(i))];
@@ -1254,12 +1612,12 @@
 
     const axesAndLabels = cats.map((c, i) => {
       const [x2, y2] = pt(maxR, i);
-      const [lx, ly] = pt(maxR + 28, i);
+      const [lx, ly] = pt(maxR + 30, i);
       const val = sa.scores[c] || 0;
       const isWeak = val < 70;
       return (
         '<line x1="' + cx + '" y1="' + cy + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#D1D5DB" stroke-width="1"/>' +
-        '<text x="' + lx + '" y="' + ly + '" text-anchor="middle" dominant-baseline="middle" font-size="12" font-weight="800" fill="' + (isWeak ? "#DC2626" : "#111827") + '">' +
+        '<text x="' + lx + '" y="' + ly + '" text-anchor="middle" dominant-baseline="middle" font-size="12.5" font-weight="800" fill="' + (isWeak ? "#DC2626" : "#111827") + '">' +
           c + " " + val + "%" +
         "</text>"
       );
@@ -1268,189 +1626,387 @@
     const dots = cats.map((c, i) => {
       const val = sa.scores[c] || 0;
       const [dx, dy] = pt((val / 100) * maxR, i);
-      return '<circle cx="' + dx + '" cy="' + dy + '" r="5" fill="' + (val < 70 ? "#DC2626" : "#22804D") + '" stroke="#fff" stroke-width="1.5"/>';
+      return '<circle cx="' + dx + '" cy="' + dy + '" r="5" fill="' + (val < 70 ? "#DC2626" : "#0F2B26") + '" stroke="#fff" stroke-width="1.6"/>';
     }).join("");
 
-    body.innerHTML =
-      '<div class="wr-grid-2">' +
-        '<div class="card-box">' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
-            '<h3 style="margin:0;">個人六類實績雷達（紅虛線＝70% 門檻）</h3>' +
-            '<span style="font-size:12px;color:#DC2626;font-weight:800;">紅點＝低於 70% 優先補強</span>' +
-          "</div>" +
-          '<div style="display:flex;justify-content:center;">' +
-            '<svg viewBox="0 0 350 310" width="350" height="300">' +
-              gridPolys +
-              '<polygon points="' + redlinePts + '" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="5,4"/>' +
-              '<polygon points="' + dataPts + '" fill="rgba(34,128,77,0.22)" stroke="#22804D" stroke-width="2.5"/>' +
-              axesAndLabels + dots +
-            "</svg>" +
-          "</div>" +
-        "</div>" +
+    const strong = getStrongCategories(sa);
+    const weak = getWeakCategories(sa, 3);
 
-        '<div class="card-box">' +
-          "<h3>個人三層銷售漏斗（連動真實 SW 工單與中報）</h3>" +
-          '<p style="font-size:12.5px;color:#6B7280;margin:0 0 12px;">去「SA看板 → 點綠卡 TST-1002 → ⑤ 中間報告」處理追加項目，顧客簽名後儲存，這裡的數字會即時跳動！</p>' +
-          '<div class="funnel-step">' +
-            '<div style="display:flex;justify-content:space-between;"><strong>① 銷售機會（達週期零件／技師追加）</strong><strong>' + opp + " 筆</strong></div>" +
-            '<div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:100%;background:#0F2B26;"></div></div>' +
-          "</div>" +
-          '<div class="funnel-step">' +
-            '<div style="display:flex;justify-content:space-between;"><strong>② 開口率 ＝ 工單加入／中報說明 ÷ 機會</strong><strong style="color:#D97706;">' + pitchRate + "%（" + pitch + " / " + opp + "）</strong></div>" +
-            '<div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:' + Math.min(100, pitchRate) + '%;background:#B49B57;"></div></div>' +
-          "</div>" +
-          '<div class="funnel-step">' +
-            '<div style="display:flex;justify-content:space-between;"><strong>③ 成交率 ＝ 確認結帳 ÷ 開口</strong><strong style="color:#22804D;">' + closeRate + "%（" + close + " / " + pitch + "）</strong></div>" +
-            '<div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:' + Math.min(100, closeRate) + '%;background:#22804D;"></div></div>' +
-          "</div>" +
-          '<div style="background:#E8F5EE;border:1px solid #A7F3D0;border-radius:8px;padding:10px 12px;font-size:13px;color:#0F2B26;">' +
-            "<strong>AI Coach 2.0 建議課堂練習重點：</strong>" + sa.aiCoachFocus +
-          "</div>" +
-        "</div>" +
-      "</div>";
+    body.innerHTML =
+      '<div class="wr-stage-banner stg-2">' +
+        '<span class="wr-pill wr-pill-s2">第二階段｜2027 下半年｜訓練</span>' +
+        '<strong>2-1 課前學員實績：量化六類實績，看懂表現再挑練習項目</strong>' +
+        '<span class="wr-banner-goal">個人專屬・不公開排名</span>' +
+      '</div>' +
+
+      '<div class="wr-grid-2">' +
+        '<div class="wr-section-card">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+            '<h3 style="margin:0;">個人六類實績雷達（示意）</h3>' +
+            '<span class="wr-privacy-tag">個人專屬・不公開排名</span>' +
+          '</div>' +
+          '<svg viewBox="0 0 370 325" width="100%" style="max-height:300px;display:block;margin:0 auto;">' +
+            gridPolys +
+            '<polygon points="' + redlinePts + '" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="5,4"/>' +
+            '<polygon points="' + dataPts + '" fill="rgba(15,43,38,0.18)" stroke="#0F2B26" stroke-width="2.4"/>' +
+            axesAndLabels +
+            dots +
+          '</svg>' +
+          '<div class="wr-radar-legend">' +
+            '<span><i style="background:#0F2B26;"></i>個人達成率</span>' +
+            '<span><i style="border-top:2px dashed #DC2626;background:none;height:0;"></i>70% 紅線</span>' +
+            '<span><i style="background:#DC2626;border-radius:50%;"></i>低於 70% 待補強</span>' +
+          '</div>' +
+          '<div class="wr-interpret-box">' +
+            '<strong>判讀：</strong>' +
+            (strong.length ? strong.slice(0, 2).map((x) => x.cat + " " + x.score + "%").join("、") + "表現好；" : "") +
+            (weak.length
+              ? '<span style="color:#DC2626;font-weight:800;">' + weak.map((x) => x.cat + " " + x.score + "%").join("、") + "低於 70%</span>，列為本梯練習項目。"
+              : "六類皆達 70% 以上，維持現有節奏。") +
+          '</div>' +
+        '</div>' +
+
+        '<div class="wr-section-card">' +
+          '<h3 style="margin-top:0;">課前實績運用方式（每梯開課前）</h3>' +
+          '<div class="wr-vert-steps">' +
+            '<div class="wr-vstep"><div class="wr-vstep-num">01</div><div><strong>課前取得該梯學員實績</strong><p>開課前由教育編輯室取得該梯六類實績，僅供課程使用，不連接正式 SW。</p></div></div>' +
+            '<div class="wr-vstep"><div class="wr-vstep-num">02</div><div><strong>比對 70% 基準線</strong><p>以 70% 為紅線，一眼看出強項與低於門檻的類別。</p></div></div>' +
+            '<div class="wr-vstep"><div class="wr-vstep-num">03</div><div><strong>挑出最多 3 項進課堂對練</strong><p>從最低的開始挑（最多 3 項），交給 2-2 AI Coach 個人對練。</p></div></div>' +
+          '</div>' +
+
+          '<div class="wr-pick-summary">' +
+            '<div class="wr-pick-col">' +
+              '<div class="wr-pick-title">強項類別（≥ 80%）</div>' +
+              '<div class="wr-pick-tags">' +
+                (strong.length ? strong.map((x) => '<span class="tl-badge tl-green">' + x.cat + ' ' + x.score + '%</span>').join(" ") : '<span style="color:#6b7280;font-size:12.5px;">無</span>') +
+              '</div>' +
+            '</div>' +
+            '<div class="wr-pick-col">' +
+              '<div class="wr-pick-title">本梯待補強（低於 70%，最多 3 項）</div>' +
+              '<div class="wr-pick-tags">' +
+                (weak.length ? weak.map((x) => '<span class="tl-badge tl-red">' + x.cat + ' ' + x.score + '%</span>').join(" ") : '<span class="tl-badge tl-green">全部達標</span>') +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div style="margin-top:14px;">' +
+            '<button class="sw-btn-primary" id="btn-go-coach">前往 2-2 AI Coach 個人對練 →</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    $("btn-go-coach").addEventListener("click", () => {
+      state.warRoomTab = "s2_coach";
+      renderWarRoom(rootContainer);
+    });
   }
 
-  function renderWarRoomQuiz(body, sa) {
-    // Compute live (x, y) from answered questions
-    let sumX = 0, sumY = 0, answered = 0;
-    DATA.QUIZ_QUESTIONS.forEach((q) => {
-      const idx = state.quizAnswers[q.id];
-      if (idx !== null && idx !== undefined) {
-        sumX += q.options[idx].dx;
-        sumY += q.options[idx].dy;
-        answered++;
-      }
-    });
-
-    // Map [-4, 4] to SVG coordinate (cx=160, cy=145, scale=26)
-    const dotX = 160 + sumX * 26;
-    const dotY = 145 - sumY * 26; // +Y is top (主動推薦)
-
-    let inferredKey = sa.personality;
-    if (answered > 0) {
-      if (sumX >= 0 && sumY >= 0) inferredKey = "advisor";
-      else if (sumX < 0 && sumY >= 0) inferredKey = "driver";
-      else if (sumX < 0 && sumY < 0) inferredKey = "guardian";
-      else inferredKey = "steady";
-    }
-    const inferred = getProfile(inferredKey);
+  // ----- 2-2 AI Coach 個人對練（v15 p10） -----
+  function renderWrCoach(body, sa, rootContainer) {
+    const p = getProfile(sa.personality);
+    const weak = getWeakCategories(sa, 3);
+    const practiceList = weak.length ? weak : [{ cat: "輪胎", score: sa.scores["輪胎"] || 70 }];
 
     body.innerHTML =
-      '<div class="wr-grid-2">' +
-        "<div>" +
-          '<div style="background:#FBF6E8;border:1px solid #E5D4A0;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:#7A6326;">' +
-            "<strong>3 分鐘服務廠情境題（免外購授權）：</strong>每題 4 個選項都是合理話術、沒有對錯。點選你最直覺的做法，右邊座標點會即時移動並自動同步所有戰前卡與小抄！" +
-          "</div>" +
-          DATA.QUIZ_QUESTIONS.map((q) =>
-            '<div class="quiz-q-card">' +
-              '<div style="font-size:12px;font-weight:800;color:#22804D;margin-bottom:4px;">' + q.scene + "</div>" +
-              '<div style="font-weight:800;margin-bottom:6px;">' + q.prompt + "</div>" +
-              q.options.map((opt, idx) =>
-                '<button class="quiz-opt' + (state.quizAnswers[q.id] === idx ? " selected" : "") + '" data-q="' + q.id + '" data-opt="' + idx + '">' + opt.label + "</button>"
+      '<div class="wr-stage-banner stg-2">' +
+        '<span class="wr-pill wr-pill-s2">第二階段｜2027 下半年｜訓練</span>' +
+        '<strong>2-2 AI Coach 個人對練：依現場實績與銷售個性安排對練</strong>' +
+        '<span class="wr-banner-goal">標準流程不變，只調說法</span>' +
+      '</div>' +
+
+      '<div class="wr-formula-bar">' +
+        '<span><strong>AI Coach 2.0：</strong>2-1 課前實績（低於 70%，最多 3 項） × 1-1 銷售個性（<strong>' + esc(p.name) + '</strong>） → 課堂個人對練</span>' +
+        '<button class="sw-btn-outline" id="btn-coach-switch-style" style="padding:5px 12px;font-size:12.5px;">調整銷售個性</button>' +
+      '</div>' +
+
+      '<div class="wr-steps-strip cols-4">' +
+        '<div class="wr-step-chip"><strong>01 鎖定項目</strong><span>依課前六類實績，挑出低於 70% 項目（最多 3 項）作為個人練習題。</span></div>' +
+        '<div class="wr-step-chip"><strong>02 套用銷售個性</strong><span>依課中確認的四型銷售個性調整話術；標準流程不變，只調說法。</span></div>' +
+        '<div class="wr-step-chip"><strong>03 課堂個人對練</strong><span>課堂用 AI Coach 2.0 反覆模擬對練個人練習項目，由講師現場引導回饋。</span></div>' +
+        '<div class="wr-step-chip"><strong>04 課後檢討調整</strong><span>課後講師看 SW 操作檢核成績與課前實績，調整下梯課程重點。</span></div>' +
+      '</div>' +
+
+      '<div class="wr-section-card">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">' +
+          '<h3 style="margin:0;">' + esc(sa.name) + ' 本梯個人對練清單（' + esc(p.name) + '｜' + esc(p.shortRule) + '）</h3>' +
+          '<span class="wr-privacy-tag">課堂由講師現場引導回饋</span>' +
+        '</div>' +
+        '<div class="wr-coach-list">' +
+          practiceList.map((item, idx) => {
+            const line = (p.coachLines && p.coachLines[item.cat]) || p.tireLine;
+            return (
+              '<div class="wr-coach-card">' +
+                '<div class="wr-coach-head">' +
+                  '<div class="wr-coach-title">練習項目 ' + (idx + 1) + '：<strong>' + esc(item.cat) + '</strong></div>' +
+                  '<span class="tl-badge ' + (item.score < 70 ? "tl-red" : "tl-yellow") + '">課前實績 ' + item.score + '%（' + (item.score < 70 ? "低於 70% 紅線" : "維持演練") + '）</span>' +
+                '</div>' +
+                '<div class="wr-coach-rule"><span>對應個性：<strong>' + esc(p.name) + '</strong>（' + esc(p.quadrant) + '）</span><span>對練原則：標準接待流程不變，只調整說明說法</span></div>' +
+                '<div class="wr-coach-script">' +
+                  '<div class="wr-coach-script-lbl">課堂對練話術範例（' + esc(p.shortRule) + '）</div>' +
+                  '<div class="wr-coach-script-txt">' + esc(line) + '</div>' +
+                '</div>' +
+              '</div>'
+            );
+          }).join("") +
+        '</div>' +
+        '<div class="wr-foot-note">說明：本畫面呈現 AI Coach 2.0 依實績與個性派題的課堂對練規劃；實際語音互動於課堂搭配 AI Coach 2.0 執行，由講師現場引導回饋。</div>' +
+      '</div>';
+
+    $("btn-coach-switch-style").addEventListener("click", () => {
+      state.warRoomTab = "s1_style";
+      renderWarRoom(rootContainer);
+    });
+  }
+
+  // ----- 2-3 講師結果看板（v15 p11） -----
+  function renderWrInstructor(body) {
+    body.innerHTML =
+      '<div class="wr-stage-banner stg-2">' +
+        '<span class="wr-pill wr-pill-s2">第二階段｜2027 下半年｜課後回饋</span>' +
+        '<strong>2-3 講師結果看板：給專員回廠重點，並調整下梯課程</strong>' +
+        '<span class="wr-banner-goal">僅講師與學員本人看得到｜不公開排名</span>' +
+      '</div>' +
+
+      '<div class="wr-section-card">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">' +
+          '<div>' +
+            '<h3 style="margin:0;">本梯學員結果看板（示意）｜1-2 SW 操作檢核 × 2-1 課前實績 × 1-1 銷售個性</h3>' +
+            '<div class="wr-legend-inline">' +
+              '<span><em class="tl-badge tl-green">≥ 80%</em> 綠燈（維持節奏）</span>' +
+              '<span><em class="tl-badge tl-yellow">70–79%</em> 黃燈（觀察提醒）</span>' +
+              '<span><em class="tl-badge tl-red">&lt; 70%</em> 紅燈（列為練習項目）</span>' +
+            '</div>' +
+          '</div>' +
+          '<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;cursor:pointer;">' +
+            '<input type="checkbox" id="chk-inst-only-red"' + (state.instructorOnlyRed ? " checked" : "") + ' /> 僅看紅燈 &lt; 70% 項目' +
+          '</label>' +
+        '</div>' +
+
+        '<div class="sw-table-wrap">' +
+          '<table class="sw-table wr-inst-table">' +
+            '<thead><tr>' +
+              '<th class="left">學員／銷售個性・SW 檢核</th>' +
+              DATA.CATEGORIES.map((c) => "<th>" + esc(c) + "</th>").join("") +
+              '<th class="left">判定情況與補強重點</th>' +
+            '</tr></thead>' +
+            '<tbody>' +
+              state.sas.map((sa) => {
+                const p = getProfile(sa.personality);
+                const ex = getSaExamScore(sa);
+                const caseObj = getInstructorCase(sa);
+                const focus = getInstructorFocusText(sa);
+                return (
+                  '<tr>' +
+                    '<td class="left">' +
+                      '<div style="font-weight:800;color:#0F2B26;">' + esc(sa.name) + ' <span class="wr-inline-style">' + esc(p.name) + '</span></div>' +
+                      '<div style="font-size:12px;margin-top:3px;">SW 檢核 <strong style="color:' + (ex.passed ? "#166534" : "#DC2626") + ';">' + ex.score + ' 分（' + (ex.passed ? "通過" : "未過") + '）</strong>' + (ex.live ? ' <span class="wr-live-tag">本機實測</span>' : "") + '</div>' +
+                    '</td>' +
+                    DATA.CATEGORIES.map((c) => {
+                      const v = sa.scores[c];
+                      const cls = v >= 80 ? "tl-green" : v >= 70 ? "tl-yellow" : "tl-red";
+                      if (state.instructorOnlyRed && v >= 70) return '<td style="color:#D1D5DB;">—</td>';
+                      return '<td><span class="tl-badge ' + cls + '">' + v + '%</span></td>';
+                    }).join("") +
+                    '<td class="left">' +
+                      '<span class="wr-case-pill ' + caseObj.badgeCls + '">' + esc(caseObj.label) + '</span>' +
+                      '<div style="font-size:12.5px;color:#374151;margin-top:4px;">' + esc(focus) + '</div>' +
+                    '</td>' +
+                  '</tr>'
+                );
+              }).join("") +
+            '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="wr-section-card">' +
+        '<h3 style="margin-top:0;">四種情況判讀與講師做法</h3>' +
+        '<div class="sw-table-wrap">' +
+          '<table class="sw-table wr-cases-table">' +
+            '<thead><tr><th class="left">四種情況</th><th>SW 操作檢核</th><th>課前六類實績</th><th class="left">講師回饋與補強（給專員回廠重點／調整下梯課程）</th></tr></thead>' +
+            '<tbody>' +
+              DATA.INSTRUCTOR_CASES.map((c) =>
+                '<tr>' +
+                  '<td class="left"><span class="wr-case-pill ' + c.badgeCls + '">' + esc(c.label) + '</span></td>' +
+                  '<td><strong>' + esc(c.examRule) + '</strong></td>' +
+                  '<td>' + esc(c.perfRule) + '</td>' +
+                  '<td class="left">' + esc(c.action) + '</td>' +
+                '</tr>'
               ).join("") +
-            "</div>"
-          ).join("") +
-        "</div>" +
+            '</tbody>' +
+          '</table>' +
+        '</div>' +
+        '<div class="wr-foot-note">權限說明：僅限本梯講師與學員本人檢視，不公開排名；講師課後比對 SW 操作檢核、實績與銷售個性，告訴專員回廠重點並調整下梯課程。</div>' +
+      '</div>';
 
-        '<div class="card-box" style="position:sticky;top:0;">' +
-          "<h3>DISC 兩軸即時落點（已答 " + answered + " / 4 題）</h3>" +
-          '<div style="display:flex;justify-content:center;">' +
-            '<svg viewBox="0 0 320 290" width="320" height="280">' +
-              // 4 Quadrant backgrounds
-              '<rect x="30" y="25" width="130" height="120" fill="#FEF3C7" opacity="0.55"/>' +
-              '<rect x="160" y="25" width="130" height="120" fill="#DCFCE7" opacity="0.6"/>' +
-              '<rect x="30" y="145" width="130" height="120" fill="#FFE4E6" opacity="0.5"/>' +
-              '<rect x="160" y="145" width="130" height="120" fill="#E0E7FF" opacity="0.55"/>' +
-              // Axes
-              '<line x1="30" y1="145" x2="290" y2="145" stroke="#374151" stroke-width="2"/>' +
-              '<line x1="160" y1="25" x2="160" y2="265" stroke="#374151" stroke-width="2"/>' +
-              // Axis titles
-              '<text x="160" y="15" text-anchor="middle" font-size="12" font-weight="800" fill="#0F2B26">▲ 主動推進</text>' +
-              '<text x="160" y="282" text-anchor="middle" font-size="12" font-weight="800" fill="#0F2B26">▼ 傾聽配合</text>' +
-              '<text x="16" y="145" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0F2B26">關係</text>' +
-              '<text x="305" y="145" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0F2B26">數據</text>' +
-              // Quadrant labels
-              '<text x="95" y="50" text-anchor="middle" font-size="12.5" font-weight="800" fill="#92400E">熱情推進型</text>' +
-              '<text x="225" y="50" text-anchor="middle" font-size="12.5" font-weight="800" fill="#166534">專業顧問型</text>' +
-              '<text x="95" y="250" text-anchor="middle" font-size="12.5" font-weight="800" fill="#9F1239">貼心守護型</text>' +
-              '<text x="225" y="250" text-anchor="middle" font-size="12.5" font-weight="800" fill="#3730A3">穩健執行型</text>' +
-              // Live Dot
-              '<circle cx="' + dotX + '" cy="' + dotY + '" r="11" fill="#0F2B26" stroke="#B49B57" stroke-width="3"/>' +
-              '<text x="' + dotX + '" y="' + (dotY - 16) + '" text-anchor="middle" font-size="11" font-weight="800" fill="#0F2B26">你</text>' +
-            "</svg>" +
-          "</div>" +
-          '<div style="background:#0F2B26;color:#fff;border-radius:10px;padding:12px 14px;margin-top:8px;">' +
-            '<div style="font-size:12px;color:#F3D57C;font-weight:800;">即時判型結果（已自動套用至所有戰前卡與小抄）</div>' +
-            '<div style="font-size:18px;font-weight:900;margin:4px 0;">' + inferred.name + "（" + inferred.quadrant + "）</div>" +
-            '<div style="font-size:12.5px;color:#D1FAE5;">' + inferred.axisHint + "</div>" +
-          "</div>" +
-        "</div>" +
-      "</div>";
+    $("chk-inst-only-red").addEventListener("change", (e) => {
+      state.instructorOnlyRed = e.target.checked;
+      renderWrInstructor(body);
+    });
+  }
 
-    body.querySelectorAll("[data-q]").forEach((btn) => {
+  // ----- 3-1 戰術儀表板（v15 p12） -----
+  function renderWrTactical(body, sa, rootContainer) {
+    const p = getProfile(sa.personality);
+    const tc = DATA.TACTICAL_CASE;
+
+    body.innerHTML =
+      '<div class="wr-stage-banner stg-3">' +
+        '<span class="wr-pill wr-pill-s3">第三階段｜2028｜實戰</span>' +
+        '<strong>3-1 戰術儀表板：回廠接待前，一頁快速掌握重點</strong>' +
+        '<span class="wr-banner-goal">僅專員端顯示｜回廠接待前檢視畫面</span>' +
+      '</div>' +
+
+      '<div class="wr-tactical-layout">' +
+        '<div class="wr-section-card wr-tactical-main">' +
+          '<div class="wr-tactical-header">' +
+            '<div>' +
+              '<div class="wr-tactical-title">' + esc(tc.time) + ' ' + esc(tc.plate) + '｜' + esc(tc.title) + '</div>' +
+              '<div class="wr-tactical-meta">里程 <strong>' + esc(tc.mileage) + '</strong>　・　顧客註記：<strong>' + esc(tc.customerNote) + '</strong></div>' +
+            '</div>' +
+            '<span class="wr-privacy-tag">僅專員端顯示</span>' +
+          '</div>' +
+
+          '<div class="wr-tactical-grid">' +
+            '<div class="wr-tac-box">' +
+              '<div class="wr-tac-num">1 車輛與車歷重點</div>' +
+              '<ul>' + tc.historyPoints.map((x) => "<li>" + esc(x) + "</li>").join("") + '</ul>' +
+            '</div>' +
+            '<div class="wr-tac-box is-warn">' +
+              '<div class="wr-tac-num">2 待修建議</div>' +
+              '<ul>' + tc.deferredAdvice.map((x) => "<li>" + esc(x) + "</li>").join("") + '</ul>' +
+            '</div>' +
+            '<div class="wr-tac-box is-action">' +
+              '<div class="wr-tac-num">3 本次建議項目</div>' +
+              '<ul>' + tc.todayAdvice.map((x) => "<li>" + esc(x) + "</li>").join("") + '</ul>' +
+            '</div>' +
+            '<div class="wr-tac-box is-script">' +
+              '<div class="wr-tac-num">4 對應話術（' + esc(p.name) + '）</div>' +
+              '<p class="wr-tac-quote">' + esc(p.tacticalScript) + '</p>' +
+              '<p class="wr-tac-analogy"><strong>比喻：</strong>' + esc(p.tacticalAnalogy) + '</p>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="wr-tac-footer">' +
+            '<div class="wr-tac-switcher">' +
+              '<span>切換預覽四型話術：</span>' +
+              ["advisor", "driver", "guardian", "steady"].map((k) => {
+                const prof = DATA.PERSONALITY_PROFILES[k];
+                return '<button class="wr-mini-pill' + (sa.personality === k ? " active" : "") + '" data-tac-style="' + k + '">' + esc(prof.shortName) + '</button>';
+              }).join("") +
+            '</div>' +
+            '<button class="sw-btn-primary" id="btn-tac-to-visual">接待時出示 3-2 顧客圖解 →</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="wr-section-card wr-tactical-side">' +
+          '<h3 style="margin-top:0;">回廠接待用法</h3>' +
+          '<div class="wr-vert-steps">' +
+            '<div class="wr-vstep"><div class="wr-vstep-num">1</div><div><strong>接待前看一頁掌握重點</strong><p>接待顧客前先看車歷、待修與本次建議，快速掌握說明重點。</p></div></div>' +
+            '<div class="wr-vstep"><div class="wr-vstep-num">2</div><div><strong>依銷售個性用對應話術</strong><p>對照自己的銷售個性選用適合說法，讓接待溝通更自然聚焦。</p></div></div>' +
+            '<div class="wr-vstep"><div class="wr-vstep-num">3</div><div><strong>接待時出示顧客圖解</strong><p>向顧客說明追加項目時，搭配 3-2 顧客圖解幫助顧客一眼看懂。</p></div></div>' +
+          '</div>' +
+          '<div class="wr-foot-note">設計目的：把車歷、建議與話術整成一頁，讓專員接待前快速掌握重點（獨立系統，不連接正式 SW）。</div>' +
+        '</div>' +
+      '</div>';
+
+    body.querySelectorAll("[data-tac-style]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const qid = btn.getAttribute("data-q");
-        const optIdx = Number(btn.getAttribute("data-opt"));
-        state.quizAnswers[qid] = optIdx;
-        // Recompute & sync immediately to active SA!
-        let sx = 0, sy = 0;
-        DATA.QUIZ_QUESTIONS.forEach((q) => {
-          const i = state.quizAnswers[q.id];
-          if (i !== null && i !== undefined) {
-            sx += q.options[i].dx;
-            sy += q.options[i].dy;
-          }
-        });
-        const newType = (sx >= 0 && sy >= 0) ? "advisor" : (sx < 0 && sy >= 0) ? "driver" : (sx < 0 && sy < 0) ? "guardian" : "steady";
-        sa.personality = newType;
-        syncChrome();
-        renderWarRoomQuiz(body, sa);
-        showToast("已同步你的風格為「" + getProfile(newType).name + "」，所有戰前卡與小抄已即時更新！");
+        sa.personality = btn.getAttribute("data-tac-style");
+        renderWarRoom(rootContainer);
       });
     });
+    $("btn-tac-to-visual").addEventListener("click", () => {
+      state.warRoomTab = "s3_visual";
+      renderWarRoom(rootContainer);
+    });
   }
 
-  function renderWarRoomManager(body) {
-    body.innerHTML =
-      '<div style="background:#0F2B26;color:#fff;border-radius:10px;padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
-        "<div>" +
-          '<strong style="color:#F3D57C;">🛡 防線機制：系統層遮罩名次・只看輔導不公開排名</strong>' +
-          '<div style="font-size:12.5px;color:#D1FAE5;margin-top:2px;">綠燈 ≥80%｜黃燈 70–79%｜紅燈 &lt;70%（沿用 SW 頂部「全廠預約」權限）</div>' +
-        "</div>" +
-        '<label style="display:inline-flex;align-items:center;gap:8px;font-weight:700;cursor:pointer;background:rgba(255,255,255,0.12);padding:8px 12px;border-radius:8px;">' +
-          '<input type="checkbox" id="chk-only-red"' + (state.managerOnlyRed ? " checked" : "") + " /> 僅看紅燈 &lt;70% 弱項" +
-        "</label>" +
-      "</div>" +
-      '<div class="sw-table-wrap">' +
-        '<table class="sw-table">' +
-          "<thead><tr><th>專員（不排高低名次）</th><th>銷售風格</th>" +
-            DATA.CATEGORIES.map((c) => "<th>" + c + "</th>").join("") +
-            "<th>2027 AI Coach 課堂建議重點</th></tr></thead>" +
-          "<tbody>" +
-            state.sas.map((sa) => {
-              const p = getProfile(sa.personality);
+  // ----- 3-2 顧客圖解（v15 p13） -----
+  function renderWrVisual(body) {
+    const tv = DATA.TIRE_VISUAL_CASE;
+    const cur = state.visualTireInput || tv.current;
+    const colorFor = (v) => (v <= 2.2 ? "#DC2626" : "#16A34A");
+    const bgFor = (v) => (v <= 2.2 ? "#FEE2E2" : "#DCFCE7");
+
+    function renderMultiBar(label, vals) {
+      return (
+        '<div class="wr-mp-wheel">' +
+          '<div class="wr-mp-lbl">' + label + '</div>' +
+          '<div class="wr-mp-bars">' +
+            vals.map((val, i) => {
+              const pct = Math.min(100, Math.max(18, Math.round((val / 8) * 100)));
+              const col = val <= 2.2 ? "#DC2626" : (val <= 3.0 ? "#D97706" : "#16A34A");
               return (
-                "<tr>" +
-                  '<td class="left"><strong>' + sa.name + "</strong></td>" +
-                  "<td>" + p.name + "</td>" +
-                  DATA.CATEGORIES.map((c) => {
-                    const v = sa.scores[c];
-                    const cls = v >= 80 ? "tl-green" : v >= 70 ? "tl-yellow" : "tl-red";
-                    if (state.managerOnlyRed && v >= 70) return '<td style="color:#D1D5DB;">—</td>';
-                    return '<td><span class="tl-badge ' + cls + '">' + v + "%</span></td>";
-                  }).join("") +
-                  '<td class="left" style="font-size:12.5px;">' + sa.aiCoachFocus + "</td>" +
-                "</tr>"
+                '<div class="wr-mp-col">' +
+                  '<div class="wr-mp-val" style="color:' + col + ';">' + val.toFixed(1) + '</div>' +
+                  '<div class="wr-mp-track"><div class="wr-mp-fill" style="height:' + pct + '%;background:' + col + ';"></div></div>' +
+                  '<div class="wr-mp-pos">' + (i === 0 ? "外" : i === 1 ? "中" : "內") + '</div>' +
+                '</div>'
               );
             }).join("") +
-          "</tbody>" +
-        "</table>" +
-      "</div>";
+          '</div>' +
+        '</div>'
+      );
+    }
 
-    $("chk-only-red").addEventListener("change", (e) => {
-      state.managerOnlyRed = e.target.checked;
-      renderWarRoomManager(body);
-    });
+    body.innerHTML =
+      '<div class="wr-stage-banner stg-3">' +
+        '<span class="wr-pill wr-pill-s3">第三階段｜2028｜實戰</span>' +
+        '<strong>3-2 顧客圖解：回廠接待時，用視覺對照表讓顧客一眼看懂</strong>' +
+        '<span class="wr-banner-goal is-customer">✓ 直接展示給顧客</span>' +
+      '</div>' +
+
+      '<div class="wr-steps-strip cols-4">' +
+        tv.steps.map((s) => '<div class="wr-step-chip is-compact"><strong>' + esc(s) + '</strong></div>').join("") +
+      '</div>' +
+
+      '<div class="wr-grid-2">' +
+        '<div class="wr-section-card">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+            '<h3 style="margin:0;">目前：一輪一個數值（示意）</h3>' +
+            '<span class="wr-mini-tag">人工輸入單一數值</span>' +
+          '</div>' +
+          '<div class="wr-car-tires-grid">' +
+            '<div class="wr-tire-box" style="background:' + bgFor(cur.fl) + ';border-color:' + colorFor(cur.fl) + ';"><span>前左輪</span><strong style="color:' + colorFor(cur.fl) + ';">' + Number(cur.fl).toFixed(1) + ' mm</strong></div>' +
+            '<div class="wr-tire-box" style="background:' + bgFor(cur.fr) + ';border-color:' + colorFor(cur.fr) + ';"><span>前右輪</span><strong style="color:' + colorFor(cur.fr) + ';">' + Number(cur.fr).toFixed(1) + ' mm</strong></div>' +
+            '<div class="wr-car-center-badge">四輪各一數值（示意）<br/><small>法定安全線 1.6 mm</small></div>' +
+            '<div class="wr-tire-box" style="background:' + bgFor(cur.rl) + ';border-color:' + colorFor(cur.rl) + ';"><span>後左輪</span><strong style="color:' + colorFor(cur.rl) + ';">' + Number(cur.rl).toFixed(1) + ' mm</strong></div>' +
+            '<div class="wr-tire-box" style="background:' + bgFor(cur.rr) + ';border-color:' + colorFor(cur.rr) + ';"><span>後右輪</span><strong style="color:' + colorFor(cur.rr) + ';">' + Number(cur.rr).toFixed(1) + ' mm</strong></div>' +
+          '</div>' +
+          '<div class="wr-foot-note">人工輸入單一數值，難看出各位置磨耗差異。</div>' +
+        '</div>' +
+
+        '<div class="wr-section-card is-future">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
+            '<h3 style="margin:0;">2027 新專案：無線胎紋量測工具（示意）</h3>' +
+            '<span class="wr-pill wr-pill-s2">工具畫面示意</span>' +
+          '</div>' +
+          '<div class="wr-mp-grid">' +
+            renderMultiBar("前左輪", tv.future2027.fl) +
+            renderMultiBar("前右輪", tv.future2027.fr) +
+            renderMultiBar("後左輪", tv.future2027.rl) +
+            renderMultiBar("後右輪", tv.future2027.rr) +
+          '</div>' +
+          '<div class="wr-foot-note">每輪呈現多點數據與顏色標示，直接給顧客看圖，一眼看懂磨耗狀況（未來 2027 新專案無線量測工具回傳胎紋報告示意）。</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="wr-section-card">' +
+        '<div class="wr-grid-2" style="gap:16px;align-items:center;">' +
+          '<div>' +
+            '<div class="wr-result-kicker" style="color:#0F2B26;">對應話術範例（示意）</div>' +
+            '<div class="wr-customer-quote">' + esc(tv.customerScript) + '</div>' +
+          '</div>' +
+          '<div>' +
+            '<strong style="font-size:13.5px;color:#0F2B26;">接待時用法：</strong>' +
+            '<ul class="wr-bullet-list" style="margin:6px 0 0;">' +
+              '<li>接待前先看 3-1 戰術儀表板，接待時直接向顧客出示圖解。</li>' +
+              '<li>搭配數據與顏色標示說明磨耗，讓顧客一眼看懂建議。</li>' +
+            '</ul>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
   }
 
 
@@ -2076,7 +2632,7 @@
 
   // ③ 費用說明 (Interactive 7-Zone Transparent Vehicle Cutaway + Clean Customer Quote)
 
-  // ----- Tab 3: 費用說明 (1:1 p-36.png + 專員小抄／給客人看) -----
+  // ----- Tab 3: 費用說明 (1:1 p-36.png) -----
   function renderWoCost(body, v) {
     const z = DATA.ZONE_DETAILS[state.selectedZone] || DATA.ZONE_DETAILS.tire;
     const sa = getActiveSa();
@@ -2128,7 +2684,7 @@
         </div>
       </div>
 
-      <!-- Selected Zone Inspection Items + Visual Diagram & 專員小抄 -->
+      <!-- Selected Zone Inspection Items + Visual Diagram -->
       <div class="wo-card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <strong>${esc(z.title)}檢查項目（${esc(z.count)}）</strong>
@@ -2138,12 +2694,7 @@
           ${z.items.map((it) => `<span class="wo-remind-pill">${esc(it)}</span>`).join("")}
         </div>
         ${z.visualType !== "none" ? `<div style="margin-top:8px;">${renderVisualDiagramSvg(z.visualType)}</div>` : ""}
-        ${!state.customerCleanMode ? `
-          <div class="cheat-box" style="margin-top:10px;">
-            <div class="cheat-head">★ 專員小抄（${esc(profile.name)}｜給客人看時自動隱藏）</div>
-            <div class="cheat-txt">${esc(profile.cheatAnalogies[analogyKey] || profile.cheatAnalogies.tire)}</div>
-          </div>
-        ` : ""}
+        
       </div>
 
       <!-- 本次作業 + 修改 button (1:1 p-36 bottom) -->
@@ -2344,12 +2895,7 @@
             <div></div>
           </div>
 
-          ${ad.status === "pending" && !state.customerCleanMode ? `
-            <div class="cheat-box" style="margin-top:10px;">
-              <div class="cheat-head">★ 追加說明小抄（${esc(profile.name)}｜點右下角按鈕可切「給客人看」）</div>
-              <div class="cheat-txt">${esc(profile.cheatAnalogies[ad.visualType || (/胎|後輪|前輪|橫濱|米其林/.test(ad.name) ? "tire" : /煞|來令/.test(ad.name) ? "brake" : "battery")] || profile.cheatAnalogies.battery)}</div>
-            </div>
-          ` : ""}
+          
         </div>
       `).join("") : `<div class="wo-card" style="color:#6b7280;font-size:13px;">本車目前無技師送出之追加項目。</div>`}
 
@@ -2434,7 +2980,6 @@
       selected.forEach((ad) => {
         ad.status = "deferred";
         ad._checked = false;
-        sa.funnel.pitched += 1;
         v.deliveryDeferred.push({
           name: ad.name,
           riskLevel: ad.riskLevel || "優先處理",
@@ -2463,8 +3008,6 @@
           ad._checked = false;
           v.workItems.push({ code: ad.code || "ADDON", name: ad.name, cat: "N", qty: ad.qty || 1, price: ad.price });
           if (ad.categoryKey) {
-            sa.funnel.pitched += 1;
-            sa.funnel.closed += 1;
             sa.sixScores[ad.categoryKey] = Math.min(100, (sa.sixScores[ad.categoryKey] || 65) + 4);
           }
         }

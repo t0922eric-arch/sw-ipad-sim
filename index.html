@@ -14,7 +14,7 @@
     <div id="customer-mode-bar" class="customer-mode-bar hidden">
       <div class="cm-left">
         <span class="cm-dot"></span>
-        <span><strong>顧客畫面模式（給客人看）</strong>— 已自動隱藏專員小抄與內部提醒</span>
+        <span><strong>顧客畫面模式（給客人看）</strong>— 專注顯示顧客說明內容</span>
       </div>
       <button id="btn-exit-customer-mode" class="cm-exit-btn">返回專員畫面</button>
     </div>
@@ -51,7 +51,7 @@
       </div>
 
       <div class="topbar-right">
-        <button id="btn-open-exam" class="top-exam-btn" title="課後操作考核與成績紀錄">課後考核</button>
+        <button id="btn-open-exam" class="top-exam-btn" title="SW 操作檢核與成績紀錄">SW 操作檢核</button>
         <button id="btn-reset-sim" class="top-black-btn" title="清除並重設所有模擬操作">清除模擬</button>
         <button id="btn-refresh" class="icon-btn" title="重新整理看板" aria-label="重新整理">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -78,7 +78,7 @@
       </div>
     </header>
 
-    <!-- Main Body: Left 7+1 Sidebar + Content Area -->
+    <!-- Main Body: Left Sidebar + Content Area -->
     <div class="sw-body">
       <aside class="sw-sidebar" id="sw-sidebar" aria-label="左側功能區">
         <div class="sidebar-top-group">
@@ -140,9 +140,9 @@
             <span>AI智典</span>
           </button>
 
-          <!-- New 8th Item: 專員戰情室 -->
+          <!-- 專員戰情室（獨立系統・TSA 專員訓練用） -->
           <div class="sidebar-divider"></div>
-          <button class="side-item side-warroom" data-nav="warroom" title="專員戰情室（新模組）">
+          <button class="side-item side-warroom" data-nav="warroom" title="專員戰情室 × AI Coach 2.0（獨立系統）">
             <span class="warroom-star">★</span>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>

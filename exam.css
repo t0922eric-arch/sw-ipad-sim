@@ -1,4 +1,4 @@
-/* ===== 課後考核模組樣式 ===== */
+/* ===== SW 操作檢核模組樣式 ===== */
 .top-exam-btn {
   background: #ffffff;
   color: #111827;
@@ -20,7 +20,7 @@ body.exam-active .top-exam-btn {
   border-color: #0f766e;
 }
 
-/* 考核期間隱藏戰情室、戰前卡、專員小抄與給客人看 */
+/* 檢核期間隱藏戰情室與給客人看 */
 body.exam-active .side-warroom,
 body.exam-active .sidebar-divider,
 body.exam-active .drawer-previsit,

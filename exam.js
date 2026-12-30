@@ -1,4 +1,4 @@
-/* Smart Workshop 課後考核模組（SW 專員版操作測驗＋軌跡紀錄） */
+/* Smart Workshop SW 操作檢核模組（SW 專員版操作測驗＋軌跡紀錄） */
 (function () {
   "use strict";
 
@@ -244,23 +244,31 @@
         {
           id: "c5_mid_approve",
           title: "TST-1002 將顧客同意的後輪輪胎加入工單",
-          points: 5,
-          manualPage: "手冊 p.38–39",
-          howToFix: "在 TST-1002「中間報告」保留後輪輪胎。處理完不換的項目後，請顧客簽名，再按「儲存」，留在清單中的項目就會加入工單。",
-          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!(midDone(v) && addonStatus(v, "m-02-1") === "accepted"); }
+          points: 4,
+          manualPage: "手冊 p.39",
+          howToFix: "在 TST-1002「中間報告」勾選後輪輪胎，按右上角「確認」。",
+          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!(addonStatus(v, "m-02-1") === "accepted"); }
         },
         {
           id: "c5_mid_defer",
           title: "TST-1002 保留輔助電瓶，留待下次處理",
-          points: 5,
+          points: 4,
           manualPage: "手冊 p.39",
-          howToFix: "在 TST-1002「中間報告」勾選輔助電瓶，按右上角「轉待修」，再請顧客簽名並儲存。",
-          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!(midDone(v) && addonStatus(v, "m-02-2") === "deferred"); }
+          howToFix: "在 TST-1002「中間報告」勾選輔助電瓶，按右上角「轉待修」。",
+          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!(addonStatus(v, "m-02-2") === "deferred"); }
+        },
+        {
+          id: "c5_mid_save",
+          title: "TST-1002 中間報告取得顧客簽名並儲存",
+          points: 4,
+          manualPage: "手冊 p.39",
+          howToFix: "在 TST-1002「中間報告」確認追加與待修項目後，請顧客簽名並按「儲存」。",
+          test: function (s) { var v = findVehicle(s, "TST-1002"); return !!midDone(v); }
         },
         {
           id: "c5_deliv_sign",
           title: "向 TST-1008 車主說明保養內容並取得簽名",
-          points: 5,
+          points: 4,
           manualPage: "手冊 p.42",
           howToFix: "在 TST-1008「交車說明」向顧客說明本次作業，再按紅色金額列上的「顧客簽名」。",
           test: function (s) { return !!(s.deliverySignDone && s.deliverySignDone["v-08"]); }
@@ -268,7 +276,7 @@
         {
           id: "c5_deliv_lock",
           title: "TST-1008 顧客簽名後進行桌邊結帳",
-          points: 5,
+          points: 4,
           manualPage: "手冊 p.42",
           howToFix: "顧客完成交車說明的簽名後，按右下角「桌邊結帳鎖定」。",
           test: function (s) { var v = findVehicle(s, "TST-1008"); return !!(v && v._deliveryLocked && s.deliverySignDone && s.deliverySignDone["v-08"]); }
@@ -309,7 +317,11 @@
     timerId: null,
     trail: [],
     viewingRecord: null,
-    storageWarning: false
+    storageWarning: false,
+    retryMode: false,
+    retryTaskIndices: null,
+    retryPassedIds: null,
+    retryTargetIds: null
   };
 
   const NAV_LABELS = {
@@ -492,6 +504,7 @@
         } else {
           missed.push({
             id: c.id,
+            checkId: c.id,
             taskNum: t.num,
             unitTitle: t.title,
             title: c.title,
@@ -523,6 +536,7 @@
       passed: totalScore >= PASS_SCORE,
       unitScores: unitScores,
       missed: missed,
+      isRetry: !!exam.retryMode,
       trail: exam.trail.slice()
     };
   }
@@ -532,6 +546,10 @@
     stopVoice();
     exam.trainee = traineeName.trim();
     exam.mode = "running";
+    exam.retryMode = false;
+    exam.retryTaskIndices = null;
+    exam.retryPassedIds = null;
+    exam.retryTargetIds = null;
     exam.taskIdx = 0;
     exam.dockCollapsed = false;
     exam.pausedAt = 0;
@@ -562,7 +580,81 @@
       s.historyPlate = "TST-1003";
     });
 
-    pushTrail("開始課後考核（學員：" + exam.trainee + "）", "milestone", "SA 管理看板");
+    pushTrail("開始 SW 操作檢核（學員：" + exam.trainee + "）", "milestone", "SA 管理看板");
+    startTimer();
+    openScenario(false);
+  }
+
+
+  function startRetryMissed(baseRecord) {
+    if (!baseRecord || !baseRecord.missed || !baseRecord.missed.length) {
+      startExam((baseRecord && baseRecord.trainee) || exam.trainee || "學員");
+      return;
+    }
+    stopVoice();
+    const missedIds = new Set(baseRecord.missed.map(function (m) { return m.checkId; }).filter(Boolean));
+    const passedIds = new Set();
+    const taskIndexSet = new Set();
+    TASKS.forEach(function (t, ti) {
+      t.checks.forEach(function (c) {
+        const isMissed = missedIds.size
+          ? missedIds.has(c.id)
+          : baseRecord.missed.some(function (m) { return m.taskNum === t.num && m.title === c.title; });
+        if (isMissed) {
+          taskIndexSet.add(ti);
+        } else {
+          passedIds.add(c.id);
+        }
+      });
+    });
+    const activeIndices = Array.from(taskIndexSet).sort(function (a, b) { return a - b; });
+    if (!activeIndices.length) {
+      startExam(baseRecord.trainee || exam.trainee || "學員");
+      return;
+    }
+
+    exam.trainee = (baseRecord.trainee || exam.trainee || "學員").trim();
+    exam.mode = "running";
+    exam.retryMode = true;
+    exam.retryTaskIndices = activeIndices;
+    exam.retryPassedIds = passedIds;
+    exam.retryTargetIds = new Set(
+      TASKS.reduce(function (acc, t) {
+        t.checks.forEach(function (c) { if (!passedIds.has(c.id)) acc.push(c.id); });
+        return acc;
+      }, [])
+    );
+    exam.taskIdx = activeIndices[0];
+    exam.dockCollapsed = false;
+    exam.pausedAt = 0;
+    exam.scenarioOpen = false;
+    exam.startedAt = Date.now();
+    exam.lastTrailAt = exam.startedAt;
+    exam.trail = [];
+    exam.viewingRecord = null;
+    lastNavKey = "";
+
+    document.body.classList.add("exam-active");
+    const oldToast = document.getElementById("toast");
+    if (oldToast) oldToast.classList.add("hidden");
+
+    window.SW_APP.resetStateForExam(function (s) {
+      const v1 = findVehicle(s, "TST-1001");
+      if (v1) {
+        v1.notesChecked = [];
+        v1._recommendedItems = v1.workItems.map(function (it) { return Object.assign({}, it); });
+        v1.workItems = [];
+        v1.mileage = 60000;
+        v1.customerRequest = "";
+        v1.etaTime = "16:30";
+        v1.signed = false;
+        v1.stage = "booked";
+      }
+      s.historyBasicOpen = false;
+      s.historyPlate = "TST-1003";
+    });
+
+    pushTrail("開始重練漏做步驟（學員：" + exam.trainee + "，共 " + exam.retryTargetIds.size + " 項）", "milestone", "SA 管理看板");
     startTimer();
     openScenario(false);
   }
@@ -629,7 +721,7 @@
         r.trainee,
         fmtDateTime(r.finishedAt),
         r.score,
-        r.passed ? "及格" : "不及格",
+        r.passed ? "通過" : "未過",
         r.elapsedSec,
         (r.missed || []).length,
         missedTxt || "無"
@@ -639,7 +731,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "SW課後考核成績紀錄.csv";
+    a.download = "SW操作檢核成績紀錄.csv";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -815,8 +907,16 @@
     if (replay) replay.focus({ preventScroll: true });
   }
 
+  function getActiveTaskList() {
+    if (exam.retryMode && exam.retryTaskIndices && exam.retryTaskIndices.length) {
+      return exam.retryTaskIndices;
+    }
+    return TASKS.map(function (_, i) { return i; });
+  }
+
   function goToTask(idx) {
-    if (idx < 0 || idx >= TASKS.length || idx === exam.taskIdx) return;
+    const list = getActiveTaskList();
+    if (!list.includes(idx) || idx === exam.taskIdx) return;
     exam.taskIdx = idx;
     pushTrail("切換題目至第 " + (exam.taskIdx + 1) + " 題", "nav");
     openScenario(false);
@@ -826,7 +926,7 @@
     if (!exam.scenarioOpen || exam.mode !== "running") return "";
     return '<div class="exam-overlay exam-scenario-overlay" id="exam-scenario-overlay">' +
       '<div class="exam-scenario" role="dialog" aria-modal="true" aria-labelledby="exam-scenario-title">' +
-        '<div class="exam-scenario-num">第 ' + t.num + ' / ' + TASKS.length + ' 題・' + t.points + ' 分</div>' +
+        '<div class="exam-scenario-num">' + (exam.retryMode ? '重練漏做步驟｜' : '') + '第 ' + t.num + ' / ' + TASKS.length + ' 題・' + t.points + ' 分</div>' +
         '<h2 id="exam-scenario-title">' + esc(t.title) + '</h2>' +
         '<p class="exam-scenario-intro">' + esc(t.intro) + '</p>' +
         t.voices.map(function (v) {
@@ -878,13 +978,13 @@
       root.innerHTML =
         '<div class="exam-overlay" id="exam-start-overlay">' +
           '<div class="exam-modal">' +
-            '<h2>課後考核｜SW 專員版操作測驗</h2>' +
+            '<h2>SW 操作檢核｜SW 系統操作測驗</h2>' +
             '<p class="exam-sub">請扮演服務專員，依課堂所學處理顧客的需求。交卷後會顯示分數和沒做到的地方。</p>' +
             '<div class="exam-rule-box">' +
               '<strong>測驗說明</strong>' +
               '<ul>' +
-                '<li>共 5 個顧客情境，滿分 100 分，80 分以上及格。</li><li>每題開始會跳出情境並播放顧客語音。作答中可按「重看情境」再看一次，此時會暫停計時。</li>' +
-                '<li>開始考核時會重設練習資料。</li>' +
+                '<li>僅檢核 SW 系統操作（不檢核話術）。共 5 題 × 20 分、20 個標準檢核點，80 分過關，全程無按鈕提示。</li><li>每題開始會跳出情境並播放顧客語音。作答中可按「重看情境」再看一次，此時會暫停計時。</li>' +
+                '<li>未過只需重練漏做步驟（顯示正確做法與 SW 手冊頁碼）；開始檢核時會重設練習資料。</li>' +
                 '<li>成績與操作紀錄僅儲存在本機瀏覽器。</li>' +
               '</ul>' +
             '</div>' +
@@ -896,7 +996,7 @@
             '<div class="exam-modal-footer">' +
               '<button class="exam-btn" id="exam-btn-close">返回模擬</button>' +
               '<button class="exam-btn" id="exam-btn-records">成績紀錄（' + cnt + '）</button>' +
-              '<button class="exam-btn is-primary" id="exam-btn-begin">開始考核</button>' +
+              '<button class="exam-btn is-primary" id="exam-btn-begin">開始檢核</button>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -922,16 +1022,20 @@
     if (exam.mode === "running" || exam.mode === "confirmSubmit") {
       const t = TASKS[exam.taskIdx];
       const elapsed = fmtDuration(elapsedMs() / 1000);
+      const activeList = getActiveTaskList();
+      const activePos = activeList.indexOf(exam.taskIdx);
+      const hasPrev = activePos > 0;
+      const hasNext = activePos >= 0 && activePos < activeList.length - 1;
       const dockHtml =
         '<div class="exam-dock" id="exam-dock">' +
           '<div class="exam-dock-title">' +
-            '<span class="exam-task-heading">第 ' + t.num + '/' + TASKS.length + ' 題：' + esc(t.title) + '</span>' +
+            '<span class="exam-task-heading">' + (exam.retryMode ? '重練漏做｜' : '') + '第 ' + t.num + '/' + TASKS.length + ' 題：' + esc(t.title) + '</span>' +
             '<span class="exam-dock-timer" id="exam-timer-val">' + elapsed + '</span>' +
           '</div>' +
           '<div class="exam-dock-actions">' +
-            '<button class="exam-btn" id="exam-prev-task"' + (exam.taskIdx === 0 ? " disabled" : "") + '>上一題</button>' +
+            '<button class="exam-btn" id="exam-prev-task"' + (!hasPrev ? " disabled" : "") + '>上一題</button>' +
             '<button class="exam-btn is-review" id="exam-review-scenario">重看情境</button>' +
-            '<button class="exam-btn" id="exam-next-task"' + (exam.taskIdx === TASKS.length - 1 ? " disabled" : "") + '>下一題</button>' +
+            '<button class="exam-btn" id="exam-next-task"' + (!hasNext ? " disabled" : "") + '>下一題</button>' +
             '<button class="exam-btn is-danger" id="exam-submit-btn">交卷</button>' +
           '</div>' +
         '</div>';
@@ -951,8 +1055,8 @@
 
       root.innerHTML = dockHtml + confirmHtml + scenarioHtml(t);
 
-      document.getElementById("exam-prev-task").onclick = function () { goToTask(exam.taskIdx - 1); };
-      document.getElementById("exam-next-task").onclick = function () { goToTask(exam.taskIdx + 1); };
+      document.getElementById("exam-prev-task").onclick = function () { if (hasPrev) goToTask(activeList[activePos - 1]); };
+      document.getElementById("exam-next-task").onclick = function () { if (hasNext) goToTask(activeList[activePos + 1]); };
       document.getElementById("exam-review-scenario").onclick = function () { openScenario(true); };
       document.getElementById("exam-submit-btn").onclick = function () {
         stopVoice();
@@ -986,7 +1090,7 @@
       const missed = r.missed || [];
 
       const missedHtml = missed.length === 0
-        ? '<div style="font-size:15px;font-weight:700;color:#047857;">恭喜！本次考核全數正確完成。</div>'
+        ? '<div style="font-size:15px;font-weight:700;color:#047857;">恭喜！本次 SW 操作檢核全數正確完成。</div>'
         : '<div class="exam-missed-list">' + missed.map(function (m) {
             return (
               '<div class="exam-missed-item">' +
@@ -1034,22 +1138,23 @@
                 '<div>' +
                   '<span class="exam-score-big">' + r.score + '</span>' +
                   '<span style="font-size:20px;font-weight:800;color:#475569;"> / 100 分</span>' +
-                  '<span class="exam-pass-badge ' + (isPass ? "is-pass" : "is-fail") + '">' + (isPass ? "及格" : "不及格") + '</span>' +
+                  '<span class="exam-pass-badge ' + (isPass ? "is-pass" : "is-fail") + '">' + (isPass ? "通過" : "未過") + '</span>' +
                 '</div>' +
                 '<div class="exam-meta-line">' +
                   '學員：<strong>' + esc(r.trainee) + '</strong>　｜　完成時間：' + esc(fmtDateTime(r.finishedAt)) +
-                  '　｜　作答耗時：<strong>' + fmtDuration(r.elapsedSec) + '</strong>　｜　及格標準：' + PASS_SCORE + ' 分' +
+                  '　｜　作答耗時：<strong>' + fmtDuration(r.elapsedSec) + '</strong>　｜　過關門檻：' + PASS_SCORE + ' 分' +
                 '</div>' +
               '</div>' +
               '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
                 '<button class="exam-btn" id="exam-res-records">成績紀錄</button>' +
-                '<button class="exam-btn is-primary" id="exam-res-retry">再考一次</button>' +
+                (missed.length > 0 ? '<button class="exam-btn is-primary" id="exam-res-retry-missed">只重練漏做步驟（' + missed.length + ' 項）</button>' : '') +
+                '<button class="exam-btn' + (missed.length === 0 ? ' is-primary' : '') + '" id="exam-res-retry">重新完整檢核</button>' +
                 '<button class="exam-btn" id="exam-res-exit">返回模擬器</button>' +
               '</div>' +
             '</div>' +
             (exam.storageWarning ? '<div class="exam-notice" style="color:#b91c1c;background:#fef2f2;">提醒：此瀏覽器目前無法寫入本機儲存空間，本次紀錄未能持久保存。</div>' : '') +
             '<div class="exam-section exam-missed-section ' + (missed.length === 0 ? "is-perfect" : "") + '">' +
-              '<h3>' + (missed.length === 0 ? "沒做到的地方：無（全部完成！）" : "沒做到的地方（共 " + missed.length + " 項，合計扣 " + (100 - r.score) + " 分）") + '</h3>' +
+              '<h3>' + (missed.length === 0 ? "漏做步驟：無（全部完成！）" : "漏做步驟（共 " + missed.length + " 項，合計扣 " + (100 - r.score) + " 分）") + '</h3>' +
               missedHtml +
             '</div>' +
             '<div class="exam-section">' +
@@ -1069,6 +1174,8 @@
         '</div>';
 
       document.getElementById("exam-res-records").onclick = function () { exam.mode = "records"; renderExamUi(); };
+      var retryMissedBtn = document.getElementById("exam-res-retry-missed");
+      if (retryMissedBtn) retryMissedBtn.onclick = function () { startRetryMissed(r); };
       document.getElementById("exam-res-retry").onclick = function () { exam.mode = "start"; renderExamUi(); };
       document.getElementById("exam-res-exit").onclick = exitToFreePlay;
       return;
@@ -1101,7 +1208,7 @@
         : "";
 
       const tableHtml = count === 0
-        ? '<div style="padding:24px;text-align:center;color:#64748b;font-size:14.5px;">目前還沒有考核紀錄，點右上角「開始新測驗」即可開始。</div>'
+        ? '<div style="padding:24px;text-align:center;color:#64748b;font-size:14.5px;">目前還沒有檢核紀錄，點右上角「開始新測驗」即可開始。</div>'
         : '<table class="exam-table" style="margin-top:0;">' +
             '<thead><tr><th>學員姓名／編號</th><th>完成時間</th><th>分數</th><th>結果</th><th>耗時</th><th>沒做到</th><th style="width:150px;">操作</th></tr></thead>' +
             '<tbody>' + records.map(function (rec) {
@@ -1110,7 +1217,7 @@
                   '<td><strong>' + esc(rec.trainee) + '</strong></td>' +
                   '<td>' + esc(fmtDateTime(rec.finishedAt)) + '</td>' +
                   '<td><strong>' + rec.score + '</strong> / 100</td>' +
-                  '<td style="font-weight:800;color:' + (rec.passed ? "#059669" : "#dc2626") + ';">' + (rec.passed ? "及格" : "不及格") + '</td>' +
+                  '<td style="font-weight:800;color:' + (rec.passed ? "#059669" : "#dc2626") + ';">' + (rec.passed ? "通過" : "未過") + '</td>' +
                   '<td>' + fmtDuration(rec.elapsedSec) + '</td>' +
                   '<td>' + (rec.missed || []).length + ' 項</td>' +
                   '<td>' +
@@ -1126,7 +1233,7 @@
         '<div class="exam-overlay" id="exam-records-overlay">' +
           '<div class="exam-modal is-wide">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">' +
-              '<h2 style="margin:0;">課後考核｜成績紀錄</h2>' +
+              '<h2 style="margin:0;">SW 操作檢核｜成績紀錄</h2>' +
               '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
                 '<button class="exam-btn" id="exam-rec-csv"' + (count === 0 ? " disabled" : "") + '>匯出 CSV</button>' +
                 '<button class="exam-btn is-danger" id="exam-rec-clear"' + (count === 0 ? " disabled" : "") + '>清除全部</button>' +
@@ -1134,7 +1241,7 @@
                 '<button class="exam-btn" id="exam-rec-close">關閉</button>' +
               '</div>' +
             '</div>' +
-            '<div class="exam-notice">說明：所有考核紀錄均儲存在此裝置的瀏覽器內（不會上傳外部伺服器）；若清除瀏覽器資料，紀錄會一併移除。</div>' +
+            '<div class="exam-notice">說明：所有檢核紀錄均儲存在此裝置的瀏覽器內（獨立系統留存，不連接正式 SW）（不會上傳外部伺服器）；若清除瀏覽器資料，紀錄會一併移除。</div>' +
             '<div class="exam-stats-grid">' +
               '<div class="exam-stat-card"><div class="exam-stat-k">累計測驗人次</div><div class="exam-stat-v">' + count + ' 人次</div></div>' +
               '<div class="exam-stat-card"><div class="exam-stat-k">平均分數</div><div class="exam-stat-v">' + (count ? avg + " 分" : "—") + '</div></div>' +
@@ -1149,7 +1256,7 @@
       document.getElementById("exam-rec-new").onclick = function () { exam.mode = "start"; renderExamUi(); };
       document.getElementById("exam-rec-close").onclick = function () { exam.mode = "idle"; renderExamUi(); };
       document.getElementById("exam-rec-clear").onclick = function () {
-        if (window.confirm("確定要刪除所有本機考核紀錄嗎？此動作無法復原。")) {
+        if (window.confirm("確定要刪除所有本機檢核紀錄嗎？此動作無法復原。")) {
           saveRecords([]);
           renderExamUi();
         }
@@ -1177,7 +1284,7 @@
     }
   }
 
-  // ===== 頂部「課後考核」入口按鈕 =====
+  // ===== 頂部「SW 操作檢核」入口按鈕 =====
   const openBtn = document.getElementById("btn-open-exam");
   if (openBtn) {
     openBtn.onclick = function () {
@@ -1192,6 +1299,26 @@
   }
 
   window.SW_EXAM = {
+    openStart: function (prefillName) {
+      if (prefillName) exam.trainee = String(prefillName);
+      exam.mode = "start";
+      renderExamUi();
+    },
+    openRecords: function () {
+      exam.mode = "records";
+      renderExamUi();
+    },
+    startRetryRecord: function (rec) {
+      startRetryMissed(rec);
+    },
+    getRecords: function () {
+      return loadRecords();
+    },
+    getLatestRecord: function (traineeName) {
+      var list = loadRecords();
+      if (!traineeName) return list[0] || null;
+      return list.find(function (r) { return r.trainee === traineeName; }) || null;
+    },
     onEvent: onAppEvent,
     isRunning: function () { return exam.mode === "running"; },
     getTasks: function () { return TASKS; }
